@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="FootballManagement.API/FootballManagement.API.csproj" />
+  <Project Path="FootballManagement.Application/FootballManagement.Application.csproj" />
+  <Project Path="FootballManagement.Domain/FootballManagement.Domain.csproj" />
+  <Project Path="FootballManagement.Infrastructure/FootballManagement.Infrastructure.csproj" />
+</Solution>
