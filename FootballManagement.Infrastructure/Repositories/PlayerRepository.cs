@@ -15,6 +15,6 @@ public class PlayerRepository : IPlayerRepository
 
   public List<Player> GetAll()
   {
-    return _context.Players.ToList();
+    return _context.Players.AsNoTracking().ToList();
   }
 }
