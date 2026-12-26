@@ -18,6 +18,20 @@ builder.Services.AddScoped<IPlayerRepository, PlayerRepository>();
 
 var app = builder.Build();
 
+//Middleware
+app.UseExceptionHandler(errorApp =>
+{
+    errorApp.Run(async context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        await Results.Problem(
+            title: "Internal Server Error",
+            detail: "An unexpected error occurred",
+            statusCode: StatusCodes.Status500InternalServerError
+        ).ExecuteAsync(context);
+    });
+});
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
