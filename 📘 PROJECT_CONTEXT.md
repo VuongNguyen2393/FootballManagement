@@ -2,7 +2,7 @@
 
 > Source of truth for the 90-day learning project.
 >
-> Last updated: 2026-12-27 (Day 6 completed).
+> > Last updated: 2026-12-28 (Day 7 completed).
 >
 > IMPORTANT:
 > This document records verified implementation, learning progress,
@@ -730,6 +730,245 @@ were reported during Day 6.
 
 ---
 
+### Day 7: Dependency Injection Lifetimes
+
+Status: COMPLETED
+
+Completion date: 2026-12-28
+
+Topics studied:
+
+- Dependency Injection Lifetimes
+- Transient Lifetime
+- Scoped Lifetime
+- Singleton Lifetime
+- Service Resolution
+- HTTP Request Scope
+- EF Core DbContext Lifetime
+- Captive Dependency
+- Dependency Injection Scope Validation
+- Constructor Injection and Object Lifetime
+
+#### 1. Dependency Injection Lifetimes
+
+ASP.NET Core provides three primary service lifetimes.
+
+**Transient**
+
+Registered using:
+
+```csharp
+builder.Services.AddTransient<TService>();
+```
+
+Behavior:
+
+- A new instance is created every time the service is resolved.
+- Multiple resolutions within the same HTTP request produce different instances.
+- Transient does not mean one instance per HTTP request.
+
+**Scoped**
+
+Registered using:
+
+```csharp
+builder.Services.AddScoped<TService>();
+```
+
+Behavior:
+
+- One instance is reused within the same dependency injection scope.
+- ASP.NET Core normally creates a separate scope for each HTTP request.
+- Different HTTP requests receive different scoped instances.
+
+**Singleton**
+
+Registered using:
+
+```csharp
+builder.Services.AddSingleton<TService>();
+```
+
+Behavior:
+
+- One instance is reused throughout the lifetime of the DI container.
+- Multiple HTTP requests can share the same instance.
+- Singleton services must be designed with concurrency and thread safety in mind.
+
+#### 2. Hands-on: Service Lifetime Experiment
+
+A temporary diagnostic class was introduced:
+
+```csharp
+public class LifetimeTracker
+{
+    public Guid InstanceId { get; } = Guid.NewGuid();
+}
+```
+
+A temporary endpoint was used to resolve the service twice:
+
+```csharp
+app.MapGet("/api/test-lifetime", (IServiceProvider provider) =>
+{
+    var first = provider.GetRequiredService<LifetimeTracker>();
+    var second = provider.GetRequiredService<LifetimeTracker>();
+
+    return Results.Ok(new
+    {
+        FirstInstance = first.InstanceId,
+        SecondInstance = second.InstanceId,
+        SameInstance = ReferenceEquals(first, second)
+    });
+});
+```
+
+The user confirmed successful hands-on verification of all three lifetimes.
+
+Expected and verified behavior:
+
+| Lifetime  | Same instance within request | Same instance across requests |
+| --------- | ---------------------------- | ----------------------------- |
+| Transient | No                           | No                            |
+| Scoped    | Yes                          | No                            |
+| Singleton | Yes                          | Yes                           |
+
+Important qualification:
+
+- These results describe the specific experiment.
+- Transient instances are created on each resolution.
+- Singleton instances are shared only within the same DI container lifetime.
+- Restarting the application creates a new singleton instance.
+
+#### 3. Captive Dependency
+
+Captive Dependency occurs when a longer-lived service retains a shorter-lived dependency beyond its intended lifetime.
+
+The project currently has the following dependency chain:
+
+```text
+PlayerService
+    |
+    v
+PlayerRepository
+    |
+    v
+FootballDbContext
+```
+
+The following configuration was tested:
+
+```csharp
+builder.Services.AddSingleton<IPlayerRepository, PlayerRepository>();
+```
+
+However, PlayerRepository depends on FootballDbContext.
+
+FootballDbContext is registered using AddDbContext(), which uses Scoped lifetime by default.
+
+This creates an invalid lifetime dependency when scope validation is enabled:
+
+```text
+Singleton PlayerRepository
+    |
+    v
+Scoped FootballDbContext
+```
+
+The user confirmed that changing PlayerRepository to Singleton caused an error during the build/startup process.
+
+The exact exception message and the precise failure stage were not captured.
+
+Important technical distinction:
+
+- The error may occur during DI container validation at builder.Build().
+- It is not necessarily a C# compilation error.
+
+Potential consequences of incorrectly capturing DbContext:
+
+- Invalid service lifetime dependencies.
+- Shared DbContext across unrelated requests.
+- Concurrent access problems.
+- Unexpected change tracking behavior.
+- Incorrect resource lifetime management.
+
+EF Core DbContext is not thread-safe.
+
+#### 4. Singleton Depending on Transient
+
+A Singleton service may depend on a Transient service.
+
+Example:
+
+```csharp
+builder.Services.AddSingleton<PlayerService>();
+builder.Services.AddTransient<PlayerRepository>();
+```
+
+If PlayerService receives PlayerRepository through constructor injection:
+
+- PlayerRepository is created when PlayerService is constructed.
+- PlayerService retains the injected repository reference.
+- Subsequent resolutions of the Singleton PlayerService reuse the same repository.
+
+Transient means a new instance is created per resolution, not per HTTP request.
+
+A Transient dependency captured by a Singleton can effectively live as long as the Singleton.
+
+This is an important lifetime design consideration.
+
+#### 5. Final Dependency Injection Configuration
+
+The original registration was restored:
+
+```csharp
+builder.Services.AddDbContext<FootballDbContext>(
+    options => options.UseSqlite(
+        builder.Configuration.GetConnectionString(
+            "DefaultConnection"
+        )
+    )
+);
+
+builder.Services.AddScoped<IPlayerService, PlayerService>();
+
+builder.Services.AddScoped<IPlayerRepository, PlayerRepository>();
+```
+
+This configuration remains appropriate for the current application design.
+
+#### 6. Hands-on Results
+
+Confirmed by user:
+
+- Transient lifetime experiment completed.
+- Scoped lifetime experiment completed.
+- Singleton lifetime experiment completed.
+- Instance identity behavior verified.
+- Captive Dependency experiment produced an error.
+- PlayerRepository registration restored to Scoped.
+- GET /api/players worked normally after restoration.
+- Temporary experimental code was cleaned up.
+
+No permanent changes to application interfaces or database schema were reported.
+
+No EF Core migration was required.
+
+The final source files have not been independently reverified after cleanup.
+
+#### 7. Key Learning Outcomes
+
+1. Service lifetime controls instance creation and reuse.
+2. Transient creates a new instance per resolution.
+3. Scoped reuses an instance within one scope.
+4. Singleton reuses an instance across scopes.
+5. Dependency lifetime must be considered across the entire dependency chain.
+6. A Singleton can capture a Transient dependency.
+7. A Singleton must not directly capture a Scoped DbContext.
+8. DbContext should normally follow a Scoped lifetime in ASP.NET Core web applications.
+9. Dependency Injection validation can detect invalid lifetime dependencies.
+10. Service lifetime decisions should prioritize correctness, resource management, and thread safety rather than simply minimizing object creation.
+
 ## 11. Architecture and Collaboration Decisions
 
 The primary goal is consistent,
@@ -873,22 +1112,51 @@ Current items requiring future verification:
 
 ---
 
-## 14. Next Session: Day 7
+## 14. Next Session: Day 8
 
 Proposed topic:
 
-Dependency Injection Lifetimes
+Asynchronous Programming in .NET
 
 Main concepts:
 
-- Transient
-- Scoped
-- Singleton
-- Service lifetime boundaries
-- DbContext lifetime
-- Captive Dependency
-- Lifetime-related runtime errors
+- Synchronous vs Asynchronous Programming
+- Task and Task<T>
+- async / await
+- I/O-bound vs CPU-bound operations
+- Thread Pool fundamentals
+- Asynchronous database operations
+- EF Core ToListAsync()
+- Why async improves scalability
+- Common async/await mistakes
 
-Learning objective:
+Learning objectives:
 
-Understand why
+1. Understand how asynchronous programming works in .NET.
+2. Explain why async/await is useful for I/O-bound operations.
+3. Understand the relationship between Task, threads, and asynchronous execution.
+4. Identify blocking operations in the current FootballManagement implementation.
+5. Evaluate whether repository and service interfaces should be refactored to asynchronous methods.
+
+Proposed hands-on:
+
+- Compare synchronous and asynchronous execution.
+- Experiment with Task.Delay().
+- Observe execution behavior using logging.
+- Inspect current synchronous repository methods.
+- Discuss the impact of introducing async methods.
+
+Important:
+
+Do not automatically refactor existing interfaces.
+
+Before changing IPlayerRepository or IPlayerService:
+
+1. Inspect the latest source code.
+2. Explain the motivation for asynchronous operations.
+3. Identify affected components.
+4. Discuss trade-offs.
+5. Agree on the implementation approach.
+6. Implement and test incrementally.
+
+Preserve existing API behavior.
