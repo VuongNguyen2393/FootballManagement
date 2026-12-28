@@ -1160,3 +1160,542 @@ Before changing IPlayerRepository or IPlayerService:
 6. Implement and test incrementally.
 
 Preserve existing API behavior.
+
+---
+
+## 15. Day 8: Asynchronous Programming in .NET
+
+Status: COMPLETED (learning and async refactoring)
+
+Date: 2026-12-29
+
+### 15.1. Learning Objectives
+
+Day 8 focused on understanding asynchronous programming in
+.NET and applying async/await to the existing FootballManagement
+application.
+
+Topics studied:
+
+- Synchronous vs Asynchronous Programming
+- Task and Task<T>
+- async / await
+- Thread Pool fundamentals
+- Blocking vs Non-blocking operations
+- Thread.Sleep() vs Task.Delay()
+- I/O-bound operations
+- Async scalability
+- Sync-over-Async anti-pattern
+- Task.FromResult()
+- EF Core ToListAsync()
+- Async exception propagation
+- Async All The Way
+
+### 15.2. Synchronous vs Asynchronous Programming
+
+Synchronous operations may block the executing thread while
+waiting for an operation to complete.
+
+For example:
+
+```csharp
+Thread.Sleep(3000);
+```
+
+This blocks the current thread for approximately three seconds.
+
+Asynchronous operations can suspend execution without
+blocking the current thread during an asynchronous wait.
+
+For example:
+
+```csharp
+await Task.Delay(3000);
+```
+
+Task.Delay() creates a Task representing a delay.
+
+Awaiting that Task suspends the async method until the
+delay completes, without blocking a thread during the wait.
+
+Important:
+
+- Async does not automatically make an operation faster.
+- Async can improve scalability by reducing blocked threads.
+- Async does not necessarily create additional threads.
+- Code after await may execute on a different thread.
+- Async is especially useful for I/O-bound workloads.
+
+### 15.3. Task and Task<T>
+
+Task represents an asynchronous operation that does not
+produce a result.
+
+Task<T> represents an asynchronous operation that produces
+a result of type T.
+
+Example:
+
+```csharp
+public async Task<int> GetNumberAsync()
+{
+    await Task.Delay(1000);
+    return 100;
+}
+```
+
+The caller can retrieve the result using:
+
+```csharp
+int number = await GetNumberAsync();
+```
+
+The async modifier enables the use of await within
+the method.
+
+A method returning Task<T> does not necessarily require
+the async modifier.
+
+### 15.4. Hands-on 1: Thread.Sleep vs Task.Delay
+
+Two temporary endpoints were implemented:
+
+- GET /api/test-sync
+- GET /api/test-async
+
+The synchronous endpoint used:
+
+```csharp
+Thread.Sleep(3000);
+```
+
+The asynchronous endpoint used:
+
+```csharp
+await Task.Delay(3000);
+```
+
+Both endpoints recorded:
+
+- Thread ID before the operation
+- Thread ID after the operation
+- Elapsed execution time
+
+Verified results:
+
+Synchronous:
+
+```json
+{
+  "mode": "Synchronous",
+  "threadBefore": 18,
+  "threadAfter": 18,
+  "elapsedMs": 3001
+}
+```
+
+Asynchronous:
+
+```json
+{
+  "mode": "Asynchronous",
+  "threadBefore": 9,
+  "threadAfter": 12,
+  "elapsedMs": 3001
+}
+```
+
+Observations:
+
+1. Both operations took approximately three seconds.
+2. The synchronous operation executed on the same thread.
+3. The async continuation executed on a different thread
+   in this experiment.
+4. Thread ID changes are not required for asynchronous
+   execution.
+5. The primary benefit of Task.Delay() is that it does
+   not block a thread during the delay.
+
+### 15.5. Hands-on 2: Concurrent HTTP Requests
+
+Ten concurrent HTTP requests were sent to each endpoint.
+
+Actual measured results:
+
+| Endpoint        | Requests | Total Time    |
+| --------------- | -------- | ------------- |
+| /api/test-sync  | 10       | 4.042 seconds |
+| /api/test-async | 10       | 3.028 seconds |
+
+The asynchronous endpoint completed approximately
+1.014 seconds sooner in this experiment.
+
+Important conclusions:
+
+- Ten requests requiring three seconds each do not
+  necessarily require thirty seconds in total.
+- Synchronous requests can execute concurrently when
+  sufficient worker threads are available.
+- Blocking operations occupy worker threads.
+- Asynchronous waits do not require dedicated blocked
+  threads.
+- Async can improve throughput and scalability.
+- A single experiment does not establish a general
+  performance improvement percentage.
+
+The experiment used Task.Delay(), not real database I/O.
+
+### 15.6. Sync-over-Async Anti-pattern
+
+The following implementation was discussed:
+
+```csharp
+public List<Player> GetPlayers()
+{
+    return _repository.GetAllAsync().Result;
+}
+```
+
+This is problematic because accessing Result blocks the
+calling thread until the Task completes.
+
+Potential consequences:
+
+- Reduced scalability
+- Thread Pool starvation
+- Deadlock risks in certain synchronization contexts
+
+The recommended approach is Async All The Way.
+
+Example:
+
+```csharp
+public async Task<List<Player>> GetPlayersAsync()
+{
+    return await _repository.GetAllAsync();
+}
+```
+
+### 15.7. Source Code Inspection
+
+The user provided the actual contents of:
+
+- IPlayerRepository.cs
+- PlayerRepository.cs
+- InMemoryPlayerRepository.cs
+- IPlayerService.cs
+- PlayerService.cs
+- Program.cs
+
+The source code was inspected before refactoring.
+
+The original implementation used synchronous methods:
+
+```csharp
+List<Player> GetAll();
+```
+
+```csharp
+List<Player> GetPlayers();
+```
+
+The repository queried SQLite using:
+
+```csharp
+_context.Players.AsNoTracking().ToList();
+```
+
+### 15.8. Async Refactoring
+
+The application was refactored to use asynchronous
+methods throughout the Player retrieval flow.
+
+#### IPlayerRepository
+
+Updated contract:
+
+```csharp
+Task<List<Player>> GetAllAsync();
+```
+
+#### PlayerRepository
+
+Updated implementation:
+
+```csharp
+public async Task<List<Player>> GetAllAsync()
+{
+    return await _context.Players
+        .AsNoTracking()
+        .ToListAsync();
+}
+```
+
+AsNoTracking() was preserved.
+
+#### InMemoryPlayerRepository
+
+Updated to satisfy the asynchronous repository interface.
+
+The implementation uses:
+
+```csharp
+return Task.FromResult(players);
+```
+
+Task.FromResult() returns a successfully completed Task
+containing an existing result.
+
+It does not create asynchronous I/O.
+
+The existing sample data was preserved.
+
+#### IPlayerService
+
+Updated contract:
+
+```csharp
+Task<List<Player>> GetPlayersAsync();
+```
+
+#### PlayerService
+
+Updated implementation:
+
+```csharp
+public async Task<List<Player>> GetPlayersAsync()
+{
+    return await _repository.GetAllAsync();
+}
+```
+
+#### Minimal API
+
+Updated endpoint:
+
+```csharp
+app.MapGet("/api/players", async (IPlayerService playerService) =>
+{
+    var players = await playerService.GetPlayersAsync();
+
+    return Results.Ok(players);
+});
+```
+
+The HTTP endpoint URL and successful response contract
+were preserved.
+
+### 15.9. Updated Request Flow
+
+```text
+HTTP GET /api/players
+        |
+        v
+Minimal API async handler
+        |
+        v
+IPlayerService.GetPlayersAsync()
+        |
+        v
+PlayerService.GetPlayersAsync()
+        |
+        v
+IPlayerRepository.GetAllAsync()
+        |
+        v
+PlayerRepository.GetAllAsync()
+        |
+        v
+EF Core ToListAsync()
+        |
+        v
+SQLite
+```
+
+The implementation follows the Async All The Way principle.
+
+Important SQLite limitation:
+
+Although EF Core exposes asynchronous query APIs,
+the SQLite provider does not provide true asynchronous
+I/O for all underlying operations.
+
+Therefore, switching from ToList() to ToListAsync()
+does not guarantee improved database performance
+or scalability with SQLite.
+
+### 15.10. Compiler Errors Observed
+
+During incremental refactoring, the user observed
+compiler error CS1061.
+
+First occurrence:
+
+```text
+'IPlayerRepository' does not contain a definition for 'GetAll'
+```
+
+Cause:
+
+PlayerService still referenced the old repository method
+after IPlayerRepository was changed.
+
+Second occurrence:
+
+```text
+'IPlayerService' does not contain a definition for 'GetPlayers'
+```
+
+Cause:
+
+Program.cs still referenced the old service method
+after IPlayerService was changed.
+
+These errors demonstrated how interface changes
+affect dependent components.
+
+The user subsequently completed the refactoring
+and confirmed that the solution built successfully.
+
+### 15.11. Async Exception Propagation
+
+Exceptions from asynchronous database operations
+can propagate through awaited Tasks.
+
+Expected propagation path:
+
+```text
+PlayerRepository
+      |
+      v
+PlayerService
+      |
+      v
+Minimal API
+      |
+      v
+Global Exception Handler
+```
+
+If an exception remains unhandled, the existing
+Global Exception Handler can convert it into an
+HTTP 500 Problem Details response.
+
+This behavior was studied conceptually during Day 8.
+
+No dedicated asynchronous exception test was reported.
+
+### 15.12. Verified Results
+
+Confirmed by the user:
+
+- Async repository refactoring completed.
+- Async service refactoring completed.
+- Minimal API endpoint updated.
+- Solution build succeeded.
+- GET /api/players returned HTTP 200.
+- Response data was correct.
+- Existing API behavior was preserved.
+
+No database schema changes were required.
+
+No new EF Core migration was required.
+
+### 15.13. Cleanup Status
+
+Two temporary endpoints were used during Day 8:
+
+- GET /api/test-sync
+- GET /api/test-async
+
+Their removal was recommended.
+
+At the time of documentation, the user had not explicitly
+confirmed their removal or a post-cleanup regression test.
+
+Cleanup verification remains pending.
+
+### 15.14. Security Warnings
+
+During Day 8, dotnet build reported NU1903 warnings
+for the following packages:
+
+- Microsoft.OpenApi 2.0.0
+- SQLitePCLRaw.lib.e_sqlite3 2.1.11
+
+The warnings indicated known high-severity vulnerabilities.
+
+These warnings were not the cause of the CS1061 errors.
+
+Dependency investigation and remediation remain pending.
+
+Package upgrades should be reviewed separately to avoid
+introducing unrelated changes during async refactoring.
+
+### 15.15. Key Learning Outcomes
+
+1. Async does not necessarily reduce individual request latency.
+2. Async can improve scalability for asynchronous I/O workloads.
+3. Task does not represent a dedicated thread.
+4. Await does not necessarily resume on the original thread.
+5. Thread.Sleep() blocks the executing thread.
+6. Task.Delay() does not block a thread during its delay.
+7. Task.FromResult() can return an already-completed Task.
+8. Result and Wait() can cause Sync-over-Async problems.
+9. Async operations should propagate through dependent layers.
+10. EF Core provides asynchronous query APIs.
+11. SQLite asynchronous I/O limitations must be considered.
+12. Exceptions propagate through awaited Tasks.
+13. Interface changes must be coordinated across implementations
+    and callers.
+
+### 15.16. Remaining Verification
+
+Before committing Day 8 changes:
+
+- Confirm temporary endpoints have been removed.
+- Run dotnet build after cleanup.
+- Verify GET /api/players still returns HTTP 200.
+- Review git diff.
+- Review git status.
+- Confirm no local database or secrets are staged.
+- Commit and push when ready.
+
+The Git commit and push status have not been verified.
+
+---
+
+## 16. Next Session: Day 9
+
+Proposed topic:
+
+CancellationToken and Request Cancellation
+
+Learning objectives:
+
+1. Understand cancellation in asynchronous programming.
+2. Learn how CancellationToken works.
+3. Understand cooperative cancellation.
+4. Learn how ASP.NET Core handles request cancellation.
+5. Understand HttpContext.RequestAborted.
+6. Explore cancellation support in EF Core.
+7. Discuss how cancellation should propagate through
+   API, Application, and Infrastructure layers.
+
+Proposed hands-on:
+
+- Experiment with Task.Delay() and CancellationToken.
+- Cancel an asynchronous operation.
+- Observe OperationCanceledException.
+- Inspect cancellation behavior in Minimal APIs.
+- Evaluate adding CancellationToken to existing
+  asynchronous service and repository methods.
+
+Important:
+
+Do not automatically change existing interfaces.
+
+Inspect the current implementation and discuss
+the impact before refactoring.
+
+Preserve existing API behavior.

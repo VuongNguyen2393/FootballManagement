@@ -1,693 +1,819 @@
-# Day 7 - Dependency Injection Lifetimes
+# Day 8 - Asynchronous Programming trong .NET
 
-**Ngày học:** 28/12/2026
-
-**Dự án:** FootballManagement
-
-**Trạng thái:** Completed ✅
+**Ngày học:** 29/12/2026  
+**Dự án:** FootballManagement  
+**Trạng thái:** Hoàn thành bài học và refactor async
 
 ---
 
-# 1. Mục tiêu bài học
+## 1. Mục tiêu bài học
 
-Hiểu cách ASP.NET Core quản lý vòng đời của các service thông qua Dependency Injection.
+Day 8 tập trung vào lập trình bất đồng bộ trong .NET.
 
-Sau bài học, cần nắm được:
+Các kiến thức chính:
 
-1. Transient là gì?
-2. Scoped là gì?
-3. Singleton là gì?
-4. Sự khác nhau giữa ba lifetime.
-5. Tại sao EF Core DbContext thường sử dụng Scoped?
-6. Captive Dependency là gì?
-7. Tại sao Singleton không nên phụ thuộc trực tiếp vào Scoped DbContext?
-8. Tại sao Transient không có nghĩa là một instance cho mỗi HTTP request?
-
----
-
-# 2. Dependency Injection Lifetime là gì?
-
-Trong ASP.NET Core, Dependency Injection Container chịu trách nhiệm:
-
-- Tạo object.
-- Cung cấp dependency cho các service.
-- Quản lý vòng đời của service.
-- Dispose các service do container quản lý khi thích hợp.
-
-Lifetime quyết định khi nào DI Container tạo mới hoặc tái sử dụng một service instance.
-
-ASP.NET Core cung cấp ba lifetime chính:
-
-- Transient
-- Scoped
-- Singleton
+1. Synchronous và Asynchronous Programming.
+2. Task và Task<T>.
+3. async và await.
+4. Thread Pool.
+5. Blocking và Non-blocking.
+6. I/O-bound và CPU-bound.
+7. Thread.Sleep() và Task.Delay().
+8. Async scalability.
+9. Task.FromResult().
+10. Sync-over-Async.
+11. EF Core ToListAsync().
+12. Async All The Way.
+13. Exception Handling trong async/await.
 
 ---
 
-# 3. Transient Lifetime
+## 2. Synchronous Programming
 
-## 3.1. Khái niệm
+Synchronous Programming là cách thực thi mà một thao tác
+phải hoàn thành trước khi luồng thực thi tiếp tục công việc
+phụ thuộc vào kết quả của thao tác đó.
 
-Transient tạo một instance mới mỗi lần service được resolve.
-
-Đăng ký:
+Ví dụ:
 
 ```csharp
-builder.Services.AddTransient<LifetimeTracker>();
+Thread.Sleep(3000);
 ```
+
+Thread hiện tại bị block trong khoảng 3 giây.
+
+Trong thời gian đó, thread không thể thực hiện công việc khác.
+
+### Ví dụ trong FootballManagement
+
+Repository ban đầu:
+
+```csharp
+public List<Player> GetAll()
+{
+    return _context.Players
+        .AsNoTracking()
+        .ToList();
+}
+```
+
+ToList() thực hiện truy vấn database theo cách synchronous.
+
+Thread gọi phương thức phải chờ thao tác hoàn thành.
+
+---
+
+## 3. Asynchronous Programming
+
+Asynchronous Programming cho phép một phương thức tạm
+dừng việc thực thi khi chờ một asynchronous operation
+hoàn thành.
+
+Ví dụ:
+
+```csharp
+public async Task WaitAsync()
+{
+    await Task.Delay(3000);
+}
+```
+
+Khi gặp await trên một Task chưa hoàn thành:
+
+1. Phương thức async tạm dừng.
+2. Thread hiện tại không cần tiếp tục chờ.
+3. Thread có thể được Thread Pool sử dụng cho công việc khác.
+4. Khi Task hoàn thành, phần code còn lại được lên lịch thực thi.
+
+### Lưu ý quan trọng
+
+Async không có nghĩa là:
+
+- Luôn tạo thread mới.
+- Luôn chạy song song.
+- Luôn chạy nhanh hơn.
+- Luôn sử dụng nhiều CPU hơn.
+
+Async đặc biệt hữu ích với các thao tác I/O-bound.
+
+---
+
+## 4. Task và Task<T>
+
+### 4.1. Task
+
+Task đại diện cho một thao tác bất đồng bộ.
+
+Ví dụ:
+
+```csharp
+public async Task WaitAsync()
+{
+    await Task.Delay(1000);
+}
+```
+
+Phương thức không trả về giá trị kết quả.
+
+### 4.2. Task<T>
+
+Task<T> đại diện cho một thao tác bất đồng bộ
+có kết quả kiểu T.
+
+Ví dụ:
+
+```csharp
+public async Task<int> GetNumberAsync()
+{
+    await Task.Delay(1000);
+
+    return 100;
+}
+```
+
+Sử dụng:
+
+```csharp
+int number = await GetNumberAsync();
+```
+
+Kết quả:
+
+```text
+number = 100
+```
+
+### 4.3. Task không phải Thread
+
+Task là abstraction đại diện cho một operation.
+
+Thread là đơn vị thực thi code.
+
+Một Task không nhất thiết sở hữu một thread riêng.
+
+Một asynchronous I/O operation có thể chờ hoàn thành
+mà không cần giữ worker thread bị block.
+
+---
+
+## 5. async và await
+
+### async
+
+Cho phép sử dụng await trong phương thức.
+
+Ví dụ:
+
+```csharp
+public async Task<int> GetValueAsync()
+{
+    await Task.Delay(1000);
+
+    return 10;
+}
+```
+
+### await
+
+Chờ kết quả của một awaitable operation.
+
+Nếu Task chưa hoàn thành, await có thể tạm dừng
+phương thức mà không block thread.
+
+Nếu Task đã hoàn thành, await có thể tiếp tục
+thực thi ngay lập tức.
+
+### Lưu ý
+
+Không phải mọi phương thức trả về Task đều cần
+khai báo async.
+
+Ví dụ hợp lệ:
+
+```csharp
+public Task<int> GetValueAsync()
+{
+    return Task.FromResult(10);
+}
+```
+
+---
+
+## 6. Thread Pool
+
+Thread Pool quản lý và tái sử dụng các worker threads
+để thực thi công việc.
+
+ASP.NET Core sử dụng Thread Pool trong quá trình
+xử lý HTTP requests.
+
+### Với synchronous blocking
+
+Nếu nhiều requests cùng thực hiện:
+
+```csharp
+Thread.Sleep(3000);
+```
+
+Mỗi request đang thực hiện Sleep sẽ giữ một thread
+bị block trong khoảng 3 giây.
+
+### Với asynchronous waiting
+
+Nếu nhiều requests cùng thực hiện:
+
+```csharp
+await Task.Delay(3000);
+```
+
+Các requests có thể cùng chờ mà không cần giữ
+một worker thread bị block cho mỗi request.
+
+### Kết luận
+
+Async giúp sử dụng worker threads hiệu quả hơn,
+đặc biệt khi ứng dụng có nhiều thao tác chờ I/O.
+
+---
+
+## 7. I/O-bound và CPU-bound
+
+### I/O-bound
+
+Là công việc mà thời gian chủ yếu dành cho việc
+chờ các thao tác nhập/xuất.
+
+Ví dụ:
+
+- Truy vấn database.
+- Gọi HTTP API.
+- Đọc file.
+- Giao tiếp qua network.
+
+Với các provider hỗ trợ asynchronous I/O thực sự,
+async/await giúp tránh block thread trong lúc chờ.
+
+### CPU-bound
+
+Là công việc mà thời gian chủ yếu dành cho tính toán.
+
+Ví dụ:
+
+- Tính toán thuật toán phức tạp.
+- Xử lý dữ liệu lớn trong memory.
+- Mã hóa hoặc xử lý hình ảnh.
+
+Async/await không tự động làm công việc CPU-bound
+chạy nhanh hơn.
+
+Task.Run() có thể chuyển công việc CPU-bound sang
+Thread Pool, nhưng không làm giảm tổng lượng CPU
+cần thiết.
+
+Trong ASP.NET Core, không nên sử dụng Task.Run()
+chỉ để bọc synchronous database operations.
+
+---
+
+## 8. Hands-on 1: Thread.Sleep vs Task.Delay
+
+### Mục tiêu
+
+So sánh blocking và non-blocking operations.
+
+Hai endpoint tạm thời được tạo:
+
+```text
+GET /api/test-sync
+GET /api/test-async
+```
+
+### Synchronous
+
+```csharp
+Thread.Sleep(3000);
+```
+
+Kết quả thực nghiệm:
+
+```json
+{
+  "mode": "Synchronous",
+  "threadBefore": 18,
+  "threadAfter": 18,
+  "elapsedMs": 3001
+}
+```
+
+### Asynchronous
+
+```csharp
+await Task.Delay(3000);
+```
+
+Kết quả:
+
+```json
+{
+  "mode": "Asynchronous",
+  "threadBefore": 9,
+  "threadAfter": 12,
+  "elapsedMs": 3001
+}
+```
+
+### Phân tích
+
+Cả hai đều mất khoảng 3 giây.
+
+Điều này cho thấy async không nhất thiết
+giảm thời gian hoàn thành một operation.
+
+Trong trường hợp async, continuation được
+thực thi trên thread khác.
+
+Tuy nhiên, await không bắt buộc phải chuyển thread.
+
+Điểm khác biệt quan trọng nhất:
+
+- Thread.Sleep() block thread.
+- Task.Delay() không block thread trong lúc chờ.
+
+---
+
+## 9. Hands-on 2: Concurrent HTTP Requests
+
+### Mục tiêu
+
+Quan sát khả năng xử lý nhiều HTTP requests đồng thời.
+
+Thực nghiệm:
+
+Gửi 10 requests đồng thời đến mỗi endpoint.
+
+### Kết quả
+
+| Endpoint        | Requests | Tổng thời gian |
+| --------------- | -------- | -------------- |
+| /api/test-sync  | 10       | 4.042s         |
+| /api/test-async | 10       | 3.028s         |
+
+### Nhận xét
+
+Async nhanh hơn khoảng 1.014 giây trong lần đo này.
+
+Tuy nhiên, không thể kết luận rằng async luôn
+nhanh hơn synchronous một tỷ lệ cố định.
+
+### Tại sao 10 requests không mất 30 giây?
+
+Vì các requests có thể được xử lý đồng thời.
+
+Nếu có đủ worker threads, nhiều synchronous
+requests có thể thực thi song song.
+
+Tuy nhiên, các blocking operations vẫn giữ
+worker threads trong suốt thời gian chờ.
+
+### Kết luận
+
+Async chủ yếu giúp cải thiện scalability,
+không nhất thiết cải thiện latency của từng request.
+
+---
+
+## 10. Sync-over-Async Anti-pattern
+
+Ví dụ:
+
+```csharp
+public List<Player> GetPlayers()
+{
+    return _repository.GetAllAsync().Result;
+}
+```
+
+### Vấn đề
+
+.Result block thread cho đến khi Task hoàn thành.
+
+Điều này có thể:
+
+- Làm giảm scalability.
+- Gây Thread Pool starvation.
+- Tăng thời gian chờ khi hệ thống chịu tải.
+- Gây deadlock trong một số môi trường.
+
+### Cách phù hợp
+
+```csharp
+public async Task<List<Player>> GetPlayersAsync()
+{
+    return await _repository.GetAllAsync();
+}
+```
+
+### Nguyên tắc
+
+Async All The Way.
+
+Khi sử dụng asynchronous I/O, nên duy trì async
+qua các tầng gọi thay vì chuyển về synchronous
+bằng Result hoặc Wait().
+
+---
+
+## 11. Task.FromResult()
+
+Task.FromResult() tạo một Task đã hoàn thành
+thành công và chứa kết quả.
+
+Ví dụ:
+
+```csharp
+public Task<List<Player>> GetAllAsync()
+{
+    var players = new List<Player>();
+
+    return Task.FromResult(players);
+}
+```
+
+### Khi nào sử dụng?
+
+Khi kết quả đã có sẵn và không cần thực hiện
+asynchronous I/O.
+
+Trong FootballManagement, InMemoryPlayerRepository
+sử dụng Task.FromResult() để đáp ứng interface
+trả về Task<List<Player>>.
+
+### Lưu ý
+
+Task.FromResult() không tạo asynchronous I/O.
+
+Nó cũng không tự động tạo thread mới.
+
+---
+
+## 12. Hands-on 3: Refactor FootballManagement
+
+### 12.1. Repository Interface
+
+Trước:
+
+```csharp
+List<Player> GetAll();
+```
+
+Sau:
+
+```csharp
+Task<List<Player>> GetAllAsync();
+```
+
+### 12.2. PlayerRepository
+
+Trước:
+
+```csharp
+public List<Player> GetAll()
+{
+    return _context.Players
+        .AsNoTracking()
+        .ToList();
+}
+```
+
+Sau:
+
+```csharp
+public async Task<List<Player>> GetAllAsync()
+{
+    return await _context.Players
+        .AsNoTracking()
+        .ToListAsync();
+}
+```
+
+AsNoTracking() vẫn được giữ nguyên.
+
+### 12.3. InMemoryPlayerRepository
+
+Sử dụng:
+
+```csharp
+return Task.FromResult(players);
+```
+
+Không cần async/await vì dữ liệu có sẵn trong memory.
+
+### 12.4. Service Interface
+
+Trước:
+
+```csharp
+List<Player> GetPlayers();
+```
+
+Sau:
+
+```csharp
+Task<List<Player>> GetPlayersAsync();
+```
+
+### 12.5. PlayerService
+
+Trước:
+
+```csharp
+public List<Player> GetPlayers()
+{
+    return _repository.GetAll();
+}
+```
+
+Sau:
+
+```csharp
+public async Task<List<Player>> GetPlayersAsync()
+{
+    return await _repository.GetAllAsync();
+}
+```
+
+### 12.6. Minimal API
+
+Trước:
+
+```csharp
+app.MapGet("/api/players", (IPlayerService playerService) =>
+{
+    return Results.Ok(playerService.GetPlayers());
+});
+```
+
+Sau:
+
+```csharp
+app.MapGet("/api/players", async (IPlayerService playerService) =>
+{
+    var players = await playerService.GetPlayersAsync();
+
+    return Results.Ok(players);
+});
+```
+
+### Kết quả
+
+Người dùng đã xác nhận:
+
+- Build thành công.
+- GET /api/players trả HTTP 200.
+- Dữ liệu Players chính xác.
+
+Không thay đổi database schema.
+
+Không cần tạo EF Core migration mới.
+
+---
+
+## 13. Interface Contract và Compiler Errors
+
+Trong quá trình refactor, chúng ta gặp CS1061.
+
+### Lỗi thứ nhất
+
+```text
+'IPlayerRepository' does not contain a definition for 'GetAll'
+```
+
+Nguyên nhân:
+
+Repository interface đã đổi thành GetAllAsync(),
+nhưng PlayerService vẫn gọi GetAll().
+
+### Lỗi thứ hai
+
+```text
+'IPlayerService' does not contain a definition for 'GetPlayers'
+```
+
+Nguyên nhân:
+
+Service interface đã đổi thành GetPlayersAsync(),
+nhưng Program.cs vẫn gọi GetPlayers().
+
+### Bài học
+
+Khi thay đổi interface, cần kiểm tra:
+
+1. Interface definition.
+2. Các implementation.
+3. Các component gọi interface.
+4. Dependency Injection.
+5. Build và regression test.
+
+---
+
+## 14. Exception Handling trong Async/Await
 
 Giả sử:
 
 ```csharp
-public class LifetimeTracker
+public async Task<List<Player>> GetAllAsync()
 {
-    public Guid InstanceId { get; } = Guid.NewGuid();
+    return await _context.Players
+        .AsNoTracking()
+        .ToListAsync();
 }
 ```
 
-Khi resolve:
+Nếu truy vấn database phát sinh exception:
 
-```csharp
-var first = provider.GetRequiredService<LifetimeTracker>();
+1. Task có thể chuyển sang trạng thái Faulted.
+2. await truyền exception đến caller.
+3. Exception tiếp tục truyền qua Service.
+4. Minimal API nhận exception nếu không được bắt.
+5. Global Exception Handler có thể xử lý.
 
-var second = provider.GetRequiredService<LifetimeTracker>();
-```
+### Điều cần nhớ
 
-Kết quả:
+async/await không tự động nuốt exception.
 
-```text
-FirstInstance  = A
-SecondInstance = B
-
-SameInstance = false
-```
-
-Mỗi lần resolve tạo một object mới.
-
-## 3.2. Điều cần nhớ
-
-Transient không có nghĩa là mỗi HTTP request tạo một instance.
-
-Ví dụ:
-
-Trong cùng một request, nếu resolve ba lần:
-
-```text
-Resolve 1 -> Instance A
-Resolve 2 -> Instance B
-Resolve 3 -> Instance C
-```
-
-Có ba instances được tạo.
-
-Ngược lại, nếu không có yêu cầu resolve thì không có instance mới được tạo.
-
-## 3.3. Khi nào sử dụng?
-
-Transient phù hợp với các service:
-
-- Nhẹ.
-- Không cần chia sẻ trạng thái giữa các lần resolve.
-- Không cần duy trì cùng một instance trong request.
-
-Ví dụ:
-
-Một service xử lý định dạng chuỗi đơn giản, không lưu trạng thái.
-
-Lưu ý:
-
-Không phải mọi stateless service đều bắt buộc phải dùng Transient.
-
-Việc lựa chọn lifetime còn phụ thuộc vào dependency chain và thiết kế ứng dụng.
-
----
-
-# 4. Scoped Lifetime
-
-## 4.1. Khái niệm
-
-Scoped tạo một instance cho mỗi Dependency Injection Scope.
-
-Trong ASP.NET Core Web API, mỗi HTTP request thông thường có một scope riêng.
-
-Đăng ký:
-
-```csharp
-builder.Services.AddScoped<LifetimeTracker>();
-```
-
-## 4.2. Ví dụ
-
-HTTP Request 1:
-
-```text
-Resolve 1 -> Instance A
-Resolve 2 -> Instance A
-```
-
-HTTP Request 2:
-
-```text
-Resolve 1 -> Instance B
-Resolve 2 -> Instance B
-```
-
-Trong cùng request, instance được tái sử dụng.
-
-Giữa hai request, instance khác nhau.
-
-## 4.3. Khi nào sử dụng?
-
-Scoped thường phù hợp với:
-
-- Database repositories.
-- Application services làm việc theo request.
-- EF Core DbContext.
-- Các service cần chia sẻ trạng thái trong cùng một unit of work.
-
-## 4.4. Liên hệ FootballManagement
-
-Hiện tại:
-
-```csharp
-builder.Services.AddScoped<IPlayerService, PlayerService>();
-
-builder.Services.AddScoped<IPlayerRepository, PlayerRepository>();
-```
-
-Khi request gọi:
-
-```http
-GET /api/players
-```
-
-ASP.NET Core resolve PlayerService.
-
-PlayerService phụ thuộc vào PlayerRepository.
-
-PlayerRepository phụ thuộc vào FootballDbContext.
-
-Các service Scoped được quản lý trong HTTP request scope.
-
-Khi scope kết thúc, DI container thực hiện cleanup và dispose các service cần thiết.
-
----
-
-# 5. Singleton Lifetime
-
-## 5.1. Khái niệm
-
-Singleton tạo một instance và tái sử dụng instance đó trong suốt vòng đời của DI Container.
-
-Đăng ký:
-
-```csharp
-builder.Services.AddSingleton<LifetimeTracker>();
-```
-
-## 5.2. Ví dụ
-
-HTTP Request 1:
-
-```text
-Instance A
-```
-
-HTTP Request 2:
-
-```text
-Instance A
-```
-
-HTTP Request 3:
-
-```text
-Instance A
-```
-
-Tất cả sử dụng cùng một instance.
-
-## 5.3. Khi nào sử dụng?
-
-Singleton phù hợp với những service:
-
-- Có thể chia sẻ an toàn giữa nhiều requests.
-- Không phụ thuộc trực tiếp vào Scoped service.
-- Có thiết kế thread-safe khi cần.
-- Không giữ trạng thái riêng của từng HTTP request.
-
-Ví dụ:
-
-Một service cung cấp dữ liệu cấu hình bất biến được sử dụng chung trong ứng dụng.
-
-## 5.4. Lưu ý
-
-Singleton không tự động thread-safe.
-
-Nếu nhiều requests cùng thay đổi dữ liệu bên trong Singleton, có thể xảy ra race condition.
-
-Không nên lựa chọn Singleton chỉ vì nghĩ rằng tạo ít object hơn sẽ luôn tăng performance.
-
----
-
-# 6. So sánh ba Lifetime
-
-| Tiêu chí          | Transient       | Scoped        | Singleton             |
-| ----------------- | --------------- | ------------- | --------------------- |
-| Tạo instance      | Mỗi lần resolve | Mỗi scope     | Một lần cho container |
-| Cùng HTTP request | Có thể khác     | Giống nhau    | Giống nhau            |
-| Khác HTTP request | Thường khác     | Khác nhau     | Giống nhau            |
-| Chia sẻ state     | Không mặc định  | Trong scope   | Toàn ứng dụng         |
-| Thread safety     | Tùy cách dùng   | Tùy cách dùng | Đặc biệt quan trọng   |
-
-Lưu ý:
-
-Transient vẫn có thể bị giữ lại bởi service có lifetime dài hơn.
-
----
-
-# 7. EF Core DbContext Lifetime
-
-## 7.1. Cấu hình hiện tại
-
-FootballManagement sử dụng:
-
-```csharp
-builder.Services.AddDbContext<FootballDbContext>(
-    options => options.UseSqlite(
-        builder.Configuration.GetConnectionString(
-            "DefaultConnection"
-        )
-    )
-);
-```
-
-Mặc định AddDbContext đăng ký DbContext với Scoped lifetime.
-
-## 7.2. Tại sao Scoped phù hợp?
-
-DbContext quản lý:
-
-- Database operations.
-- Entity tracking.
-- Change detection.
-- SaveChanges.
-- Database connection usage.
-
-DbContext thường được sử dụng cho một unit of work.
-
-Trong Web API, một HTTP request thường tương ứng với một unit of work.
-
-Vì vậy Scoped là lựa chọn mặc định phù hợp.
-
-## 7.3. Tại sao không nên dùng Singleton DbContext?
-
-DbContext không thread-safe.
-
-Nếu nhiều HTTP requests sử dụng chung một DbContext:
-
-- Có thể xảy ra concurrent operations.
-- Change Tracker có thể giữ state không mong muốn.
-- Các request có thể ảnh hưởng lẫn nhau.
-- Resource lifetime trở nên khó kiểm soát.
-
-Quan trọng:
-
-Scoped không có nghĩa DbContext tự động thread-safe.
-
-Không được thực hiện các thao tác song song không an toàn trên cùng một DbContext.
-
----
-
-# 8. Captive Dependency
-
-## 8.1. Khái niệm
-
-Captive Dependency xảy ra khi một service có lifetime dài giữ một dependency có lifetime ngắn hơn dự kiến.
-
-Ví dụ:
-
-```text
-Singleton
-    |
-    v
-Scoped
-```
-
-## 8.2. Ví dụ FootballManagement
-
-Cấu hình ban đầu:
-
-```csharp
-builder.Services.AddScoped<IPlayerRepository, PlayerRepository>();
-```
-
-Thay thành:
-
-```csharp
-builder.Services.AddSingleton<IPlayerRepository, PlayerRepository>();
-```
-
-Trong khi:
-
-```csharp
-public class PlayerRepository : IPlayerRepository
-{
-    private readonly FootballDbContext _context;
-
-    public PlayerRepository(FootballDbContext context)
-    {
-        _context = context;
-    }
-}
-```
-
-FootballDbContext có Scoped lifetime.
-
-Kết quả:
-
-```text
-Singleton PlayerRepository
-           |
-           v
-Scoped FootballDbContext
-```
-
-Đây là dependency lifetime không hợp lệ khi scope validation được bật.
-
-## 8.3. Kết quả thực nghiệm
-
-Trong Day 7:
-
-1. Đổi PlayerRepository từ Scoped sang Singleton.
-2. Chạy ứng dụng.
-3. Gặp lỗi trong quá trình build/startup.
-4. Khôi phục PlayerRepository về Scoped.
-5. Kiểm tra lại API thành công.
-
-Thông báo lỗi chính xác chưa được lưu lại.
-
-Một lỗi thường gặp có dạng:
-
-```text
-Cannot consume scoped service
-'FootballDbContext'
-from singleton 'IPlayerRepository'.
-```
-
-Tên đầy đủ của service có thể khác tùy thông báo thực tế.
-
-## 8.4. Bài học
-
-Không nên inject trực tiếp Scoped DbContext vào Singleton.
-
-Khi thiết kế DI, cần kiểm tra toàn bộ dependency chain.
-
-Không chỉ xem lifetime của service đang đăng ký.
-
----
-
-# 9. Singleton phụ thuộc vào Transient
-
-Đây là một kiến thức quan trọng của Day 7.
-
-Giả sử:
-
-```csharp
-builder.Services.AddSingleton<PlayerService>();
-
-builder.Services.AddTransient<PlayerRepository>();
-```
-
-PlayerService:
-
-```csharp
-public class PlayerService
-{
-    private readonly PlayerRepository _repository;
-
-    public PlayerService(PlayerRepository repository)
-    {
-        _repository = repository;
-    }
-}
-```
-
-Khi PlayerService được tạo:
-
-1. DI container tạo PlayerRepository.
-2. Inject PlayerRepository vào PlayerService.
-3. PlayerService giữ tham chiếu đến repository.
-4. PlayerService tồn tại dưới dạng Singleton.
-
-Khi có 100 HTTP requests:
-
-```text
-Request 1   -> PlayerService A -> Repository A
-Request 2   -> PlayerService A -> Repository A
-Request 3   -> PlayerService A -> Repository A
-...
-Request 100 -> PlayerService A -> Repository A
-```
-
-Kết quả:
-
-- Một PlayerService instance.
-- Một PlayerRepository instance được tạo thông qua constructor của PlayerService.
-
-Mặc dù PlayerRepository được đăng ký Transient!
-
-## 9.1. Tại sao?
-
-Vì Transient tạo object mới mỗi lần được resolve.
-
-Nhưng PlayerService chỉ được tạo một lần.
-
-Do đó constructor của PlayerService cũng chỉ chạy một lần.
-
-Repository không được resolve lại cho mỗi request.
-
-## 9.2. Bài học
-
-Transient không đảm bảo object có vòng đời ngắn.
-
-Một Transient có thể bị giữ lâu bởi Singleton.
-
-Cần phân biệt:
-
-- Lifetime khi resolve.
-- Lifetime thực tế của object sau khi được inject.
-
----
-
-# 10. Thực nghiệm 100 HTTP Requests
-
-## Trường hợp 1
-
-```csharp
-builder.Services.AddSingleton<PlayerService>();
-
-builder.Services.AddTransient<PlayerRepository>();
-```
-
-Giả sử mỗi request sử dụng cùng Singleton PlayerService.
-
-Kết quả:
-
-```text
-PlayerService instances = 1
-
-PlayerRepository instances = 1
-```
-
-## Trường hợp 2
-
-```csharp
-builder.Services.AddTransient<PlayerService>();
-
-builder.Services.AddTransient<PlayerRepository>();
-```
-
-Giả sử:
-
-- Có 100 HTTP requests.
-- Mỗi request resolve PlayerService đúng một lần.
-- Mỗi PlayerService cần một PlayerRepository.
-- Không có resolution bổ sung.
-
-Kết quả:
-
-```text
-PlayerService instances = 100
-
-PlayerRepository instances = 100
-```
-
-Lý do:
-
-Mỗi lần resolve PlayerService sẽ tạo một instance mới.
-
-Mỗi PlayerService mới cần một PlayerRepository mới.
-
----
-
-# 11. Những lỗi cần tránh
-
-## Lỗi 1: Nghĩ rằng Transient tạo một instance mỗi request
-
-Sai:
-
-```text
-Transient = 1 instance / HTTP request
-```
-
-Đúng:
-
-```text
-Transient = 1 instance / resolution
-```
-
-## Lỗi 2: Nghĩ rằng Singleton luôn tốt hơn về performance
-
-Singleton có thể tiết kiệm chi phí khởi tạo object.
-
-Nhưng cũng có thể gây:
-
-- Shared mutable state.
-- Race conditions.
-- Captive Dependencies.
-- Resource lifetime problems.
-
-Cần lựa chọn dựa trên thiết kế thực tế.
-
-## Lỗi 3: Inject Scoped DbContext vào Singleton
+Không nên sử dụng catch để trả về danh sách rỗng
+khi database thực sự gặp lỗi.
 
 Ví dụ không phù hợp:
 
 ```csharp
-builder.Services.AddSingleton<IPlayerRepository, PlayerRepository>();
+catch (Exception)
+{
+    return new List<Player>();
+}
 ```
 
-Khi repository phụ thuộc vào Scoped DbContext.
+Điều này có thể khiến API trả HTTP 200
+thay vì thông báo lỗi server.
 
-Giải pháp phù hợp với kiến trúc hiện tại:
+---
+
+## 15. EF Core Async và SQLite
+
+EF Core hỗ trợ:
 
 ```csharp
-builder.Services.AddScoped<IPlayerRepository, PlayerRepository>();
+ToListAsync()
 ```
 
-## Lỗi 4: Nghĩ rằng Transient luôn tồn tại trong thời gian ngắn
+Tuy nhiên, SQLite provider có giới hạn về
+asynchronous I/O.
 
-Transient có thể bị Singleton giữ lại.
+Do đó, chuyển từ ToList() sang ToListAsync()
+không đảm bảo cải thiện hiệu năng khi sử dụng SQLite.
 
-Do đó cần xem xét cả object references.
+Lợi ích hiện tại của refactor:
 
-## Lỗi 5: Nghĩ rằng Scoped luôn tương đương HTTP request
-
-Scoped thực chất là một DI scope.
-
-Trong ASP.NET Core Web API, mỗi HTTP request thường có một scope riêng.
-
-Nhưng trong background services hoặc các tác vụ khác, scope có thể được tạo thủ công.
-
----
-
-# 12. Kết quả Hands-on Day 7
-
-Đã hoàn thành:
-
-- Tạo LifetimeTracker.
-- Sử dụng Guid để phân biệt instances.
-- Tạo endpoint kiểm tra lifetime.
-- Thực nghiệm Transient.
-- Thực nghiệm Scoped.
-- Thực nghiệm Singleton.
-- Quan sát ReferenceEquals().
-- Thực nghiệm Captive Dependency.
-- Quan sát lỗi khi Singleton phụ thuộc vào Scoped DbContext.
-- Khôi phục DI registrations.
-- Kiểm tra lại GET /api/players.
-- Dọn dẹp code thực nghiệm.
-
-Không thay đổi:
-
-- Domain entities.
-- Application interfaces.
-- Database schema.
-- EF Core migrations.
+- Thực hành async/await.
+- Hiểu Task<T>.
+- Chuẩn hóa luồng async.
+- Chuẩn bị cho các database providers có hỗ trợ
+  asynchronous I/O thực sự.
 
 ---
 
-# 13. Cấu hình cuối cùng
+## 16. Những hiểu lầm cần tránh
 
-FootballManagement tiếp tục sử dụng:
+### Hiểu lầm 1
 
-```csharp
-builder.Services.AddDbContext<FootballDbContext>(
-    options => options.UseSqlite(
-        builder.Configuration.GetConnectionString(
-            "DefaultConnection"
-        )
-    )
-);
+Async luôn nhanh hơn Sync.
 
-builder.Services.AddScoped<IPlayerService, PlayerService>();
+Sai.
 
-builder.Services.AddScoped<IPlayerRepository, PlayerRepository>();
-```
+Async chủ yếu giúp cải thiện scalability
+trong các workload phù hợp.
 
-Cấu hình này phù hợp với dependency chain hiện tại:
+### Hiểu lầm 2
 
-```text
-PlayerService
-    |
-    v
-PlayerRepository
-    |
-    v
-FootballDbContext
-    |
-    v
-SQLite
-```
+Mỗi Task tương ứng với một Thread.
+
+Sai.
+
+Task không nhất thiết sở hữu một thread.
+
+### Hiểu lầm 3
+
+await luôn tạo thread mới.
+
+Sai.
+
+await không tự động tạo thread mới.
+
+### Hiểu lầm 4
+
+Code sau await luôn chạy trên thread khác.
+
+Sai.
+
+Continuation có thể chạy trên cùng thread
+hoặc thread khác.
+
+### Hiểu lầm 5
+
+Chỉ cần Repository sử dụng async là đủ.
+
+Chưa đúng.
+
+Các tầng gọi phía trên nên duy trì async
+để tránh blocking bằng Result hoặc Wait().
+
+### Hiểu lầm 6
+
+Task.FromResult() biến synchronous code
+thành asynchronous I/O.
+
+Sai.
+
+Task.FromResult() chỉ trả về một Task
+đã hoàn thành chứa kết quả.
 
 ---
 
-# 14. Tổng kết kiến thức
+## 17. Tổng kết Day 8
 
-Năm điều quan trọng nhất cần nhớ:
+### Kiến thức đã học
 
-1. **Transient:** Tạo instance mới mỗi lần resolve.
-2. **Scoped:** Tái sử dụng instance trong cùng một DI scope.
-3. **Singleton:** Tái sử dụng instance trong suốt vòng đời DI container.
-4. **Captive Dependency:** Service lifetime dài có thể giữ dependency lifetime ngắn ngoài dự kiến.
-5. **DbContext:** Mặc định Scoped, không thread-safe và không nên bị giữ trực tiếp bởi Singleton.
+- Synchronous vs Asynchronous.
+- Task và Task<T>.
+- async và await.
+- Thread Pool.
+- Blocking vs Non-blocking.
+- Thread.Sleep vs Task.Delay.
+- I/O-bound vs CPU-bound.
+- Async scalability.
+- Task.FromResult.
+- Sync-over-Async.
+- Async All The Way.
+- EF Core ToListAsync.
+- Async exception propagation.
 
-Điểm quan trọng nhất của Day 7:
+### Hands-on đã hoàn thành
 
-> Khi thiết kế Dependency Injection, không chỉ quan tâm service được đăng ký bằng AddTransient, AddScoped hay AddSingleton, mà phải xem xét toàn bộ dependency chain và vòng đời thực tế của các object.
+1. Tạo synchronous test endpoint.
+2. Tạo asynchronous test endpoint.
+3. Quan sát Thread ID.
+4. So sánh thời gian thực thi.
+5. Gửi 10 HTTP requests đồng thời.
+6. Phân tích kết quả scalability.
+7. Refactor repository interface.
+8. Refactor repository implementations.
+9. Refactor service interface.
+10. Refactor service implementation.
+11. Refactor Minimal API endpoint.
+12. Build thành công.
+13. Kiểm tra HTTP 200 và dữ liệu Players.
+
+### Công việc còn lại
+
+- Xác nhận xóa hai endpoint thử nghiệm.
+- Regression test sau cleanup.
+- Review Git changes.
+- Commit và push.
+- Xử lý cảnh báo NU1903 trong buổi riêng.
 
 ---
 
-# 15. Chuẩn bị Day 8
+## 18. Câu hỏi tự ôn tập
 
-Chủ đề tiếp theo:
+1. Task khác Thread như thế nào?
+2. Tại sao Task.Delay() không block thread?
+3. async có luôn làm API nhanh hơn không?
+4. Tại sao .Result có thể gây Thread Pool starvation?
+5. Khi nào nên sử dụng Task.FromResult()?
+6. Tại sao nên áp dụng Async All The Way?
+7. Exception truyền qua await như thế nào?
+8. Vì sao ToListAsync() không đảm bảo cải thiện
+   hiệu năng với SQLite?
+9. Sự khác biệt giữa I/O-bound và CPU-bound là gì?
+10. Tại sao thay đổi interface có thể gây CS1061?
 
-**Asynchronous Programming in .NET**
+---
 
-Nội dung:
+## 19. Chuẩn bị Day 9
 
-- Synchronous vs Asynchronous
-- Task và Task<T>
-- async / await
-- I/O-bound operations
-- Thread Pool
-- EF Core asynchronous queries
-- ToListAsync()
-- Async Repository Pattern
+Chủ đề đề xuất:
 
-Mục tiêu:
+CancellationToken và Request Cancellation.
 
-Hiểu cách sử dụng asynchronous programming để cải thiện khả năng xử lý đồng thời của ASP.NET Core API.
+Các câu hỏi cần tìm hiểu:
 
-Trước khi thay đổi interfaces hiện tại, cần đánh giá tác động và thống nhất phương án triển khai.
+- Nếu client hủy HTTP request thì server có tiếp tục
+  thực hiện database query không?
+- CancellationToken hoạt động như thế nào?
+- Làm sao truyền CancellationToken qua các tầng?
+- EF Core hỗ trợ cancellation ra sao?
+- OperationCanceledException có phải lúc nào cũng
+  là lỗi HTTP 500 không?
+
+Day 9 sẽ tiếp tục phát triển trực tiếp trên
+luồng async vừa triển khai trong FootballManagement.

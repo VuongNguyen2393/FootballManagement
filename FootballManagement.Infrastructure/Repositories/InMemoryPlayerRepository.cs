@@ -5,9 +5,9 @@ namespace FootballManagement.Infrastructure.Repositories;
 
 public class InMemoryPlayerRepository : IPlayerRepository
 {
-  public List<Player> GetAll()
+  public Task<List<Player>> GetAllAsync()
   {
-    return new List<Player>
+    var players = new List<Player>
     {
       new Player
       {
@@ -29,5 +29,6 @@ public class InMemoryPlayerRepository : IPlayerRepository
             }
 
     };
+    return Task.FromResult(players);
   }
 }

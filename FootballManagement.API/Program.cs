@@ -40,9 +40,10 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-app.MapGet("/api/players", (IPlayerService playerservice) =>
+app.MapGet("/api/players", async (IPlayerService playerService) =>
 {
-    return Results.Ok(playerservice.GetPlayers());
+    var players = await playerService.GetPlayersAsync();
+    return Results.Ok(players);
 });
 
 app.Run();

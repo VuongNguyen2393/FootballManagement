@@ -4,5 +4,5 @@ namespace FootballManagement.Application.Repositories;
 
 public interface IPlayerRepository
 {
-  List<Player> GetAll();
+  Task<List<Player>> GetAllAsync();
 }

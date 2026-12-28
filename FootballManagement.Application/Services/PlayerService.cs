@@ -9,8 +9,8 @@ public class PlayerService : IPlayerService
   {
     _repository = repository;
   }
-  public List<Player> GetPlayers()
+  public async Task<List<Player>> GetPlayersAsync()
   {
-    return _repository.GetAll();
+    return await _repository.GetAllAsync();
   }
 }

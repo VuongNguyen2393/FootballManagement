@@ -5,5 +5,5 @@ namespace FootballManagement.Application.Services;
 
 public interface IPlayerService
 {
-  List<Player> GetPlayers();
+  Task<List<Player>> GetPlayersAsync();
 }
