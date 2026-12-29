@@ -1,819 +1,771 @@
-# Day 8 - Asynchronous Programming trong .NET
+# Day 9 - CancellationToken & Request Cancellation
 
-**Ngày học:** 29/12/2026  
 **Dự án:** FootballManagement  
-**Trạng thái:** Hoàn thành bài học và refactor async
+**Ngày hoàn thành:** 30/12/2026  
+**Trạng thái:** Completed  
+**Công nghệ:** .NET 10, ASP.NET Core Minimal API, EF Core, SQLite
 
 ---
 
 ## 1. Mục tiêu bài học
 
-Day 8 tập trung vào lập trình bất đồng bộ trong .NET.
+Sau Day 9, cần hiểu:
 
-Các kiến thức chính:
-
-1. Synchronous và Asynchronous Programming.
-2. Task và Task<T>.
-3. async và await.
-4. Thread Pool.
-5. Blocking và Non-blocking.
-6. I/O-bound và CPU-bound.
-7. Thread.Sleep() và Task.Delay().
-8. Async scalability.
-9. Task.FromResult().
-10. Sync-over-Async.
-11. EF Core ToListAsync().
-12. Async All The Way.
-13. Exception Handling trong async/await.
+1. CancellationToken là gì.
+2. CancellationTokenSource hoạt động như thế nào.
+3. Cooperative Cancellation là gì.
+4. Sự khác biệt giữa `Cancel()` và `CancelAfter()`.
+5. Cách Task phản ứng với cancellation.
+6. `HttpContext.RequestAborted` hoạt động như thế nào.
+7. Cách truyền CancellationToken qua nhiều tầng.
+8. Cách EF Core hỗ trợ cancellation.
+9. Tại sao optional parameter không thay đổi interface contract.
+10. Cách áp dụng cancellation vào FootballManagement.
 
 ---
 
-## 2. Synchronous Programming
+## 2. CancellationToken là gì?
 
-Synchronous Programming là cách thực thi mà một thao tác
-phải hoàn thành trước khi luồng thực thi tiếp tục công việc
-phụ thuộc vào kết quả của thao tác đó.
+`CancellationToken` là một `struct` trong .NET, đại diện cho tín hiệu yêu cầu hủy một operation.
 
 Ví dụ:
 
 ```csharp
-Thread.Sleep(3000);
+CancellationToken cancellationToken;
 ```
 
-Thread hiện tại bị block trong khoảng 3 giây.
+CancellationToken **không trực tiếp dừng một Task**.
 
-Trong thời gian đó, thread không thể thực hiện công việc khác.
+Nó cho phép operation biết rằng đã có yêu cầu hủy.
 
-### Ví dụ trong FootballManagement
+Operation cần hỗ trợ hoặc chủ động kiểm tra tín hiệu đó.
 
-Repository ban đầu:
+### Ví dụ thực tế
 
-```csharp
-public List<Player> GetAll()
-{
-    return _context.Players
-        .AsNoTracking()
-        .ToList();
-}
-```
+Một HTTP request đang thực hiện truy vấn database.
 
-ToList() thực hiện truy vấn database theo cách synchronous.
+Client đóng trình duyệt trước khi truy vấn hoàn thành.
 
-Thread gọi phương thức phải chờ thao tác hoàn thành.
+Nếu server tiếp tục thực hiện công việc không còn cần thiết, tài nguyên có thể bị lãng phí.
+
+CancellationToken giúp operation có cơ hội dừng sớm.
 
 ---
 
-## 3. Asynchronous Programming
+## 3. CancellationTokenSource
 
-Asynchronous Programming cho phép một phương thức tạm
-dừng việc thực thi khi chờ một asynchronous operation
-hoàn thành.
+`CancellationTokenSource` là đối tượng quản lý việc phát tín hiệu cancellation.
 
 Ví dụ:
 
 ```csharp
-public async Task WaitAsync()
-{
-    await Task.Delay(3000);
-}
+using var cts = new CancellationTokenSource();
+
+CancellationToken token = cts.Token;
 ```
 
-Khi gặp await trên một Task chưa hoàn thành:
+Trong đó:
 
-1. Phương thức async tạm dừng.
-2. Thread hiện tại không cần tiếp tục chờ.
-3. Thread có thể được Thread Pool sử dụng cho công việc khác.
-4. Khi Task hoàn thành, phần code còn lại được lên lịch thực thi.
+| Thành phần              | Vai trò                                    |
+| ----------------------- | ------------------------------------------ |
+| CancellationTokenSource | Quản lý yêu cầu cancellation               |
+| CancellationToken       | Truyền tín hiệu cancellation đến operation |
+| Cancel()                | Yêu cầu cancellation                       |
+| CancelAfter()           | Lên lịch yêu cầu cancellation              |
+| IsCancellationRequested | Kiểm tra tín hiệu cancellation             |
 
-### Lưu ý quan trọng
+Để yêu cầu cancellation:
 
-Async không có nghĩa là:
+```csharp
+cts.Cancel();
+```
 
-- Luôn tạo thread mới.
-- Luôn chạy song song.
-- Luôn chạy nhanh hơn.
-- Luôn sử dụng nhiều CPU hơn.
+Sau khi gọi:
 
-Async đặc biệt hữu ích với các thao tác I/O-bound.
+```csharp
+token.IsCancellationRequested
+```
+
+Kết quả:
+
+```csharp
+true
+```
+
+**Lưu ý:** `Cancel()` không có nghĩa là mọi Task lập tức dừng.
 
 ---
 
-## 4. Task và Task<T>
+## 4. Cooperative Cancellation
 
-### 4.1. Task
+### 4.1. Khái niệm
 
-Task đại diện cho một thao tác bất đồng bộ.
+Cooperative Cancellation nghĩa là operation **hợp tác với yêu cầu hủy**.
+
+Có hai thành phần:
+
+1. Bên yêu cầu cancellation.
+2. Bên thực hiện operation và phản ứng với cancellation.
+
+### 4.2. Ví dụ
+
+```csharp
+using var cts = new CancellationTokenSource();
+
+cts.CancelAfter(2000);
+
+await Task.Delay(10000, cts.Token);
+```
+
+Giải thích:
+
+- `Task.Delay()` được yêu cầu chờ 10 giây.
+- `CancelAfter(2000)` lên lịch yêu cầu hủy sau khoảng 2 giây.
+- `Task.Delay()` nhận được token.
+- Khi cancellation được yêu cầu, Task bị hủy.
+
+Nếu không truyền token:
+
+```csharp
+await Task.Delay(10000);
+```
+
+`Task.Delay()` không nhận được tín hiệu cancellation và vẫn hoàn thành sau khoảng 10 giây.
+
+### Kết luận
+
+> CancellationTokenSource phát tín hiệu hủy, nhưng operation phải hỗ trợ hoặc kiểm tra tín hiệu đó để phản ứng.
+
+---
+
+## 5. Cancel() và CancelAfter()
+
+### 5.1. Cancel()
+
+```csharp
+cts.Cancel();
+```
+
+Yêu cầu cancellation ngay khi được gọi.
+
+### 5.2. CancelAfter()
+
+```csharp
+cts.CancelAfter(2000);
+```
+
+Lên lịch yêu cầu cancellation sau khoảng 2000 ms.
+
+### So sánh
+
+| Phương thức         | Ý nghĩa                                |
+| ------------------- | -------------------------------------- |
+| `Cancel()`          | Yêu cầu cancellation ngay              |
+| `CancelAfter(2000)` | Yêu cầu cancellation sau khoảng 2 giây |
+
+**Quan trọng:** `CancelAfter()` không đảm bảo operation chắc chắn kết thúc sau đúng khoảng thời gian được chỉ định.
+
+Thời điểm dừng thực tế phụ thuộc vào khả năng hỗ trợ cancellation của operation.
+
+---
+
+## 6. OperationCanceledException
+
+Khi một operation hỗ trợ cancellation, nó có thể kết thúc bằng `OperationCanceledException`.
 
 Ví dụ:
 
 ```csharp
-public async Task WaitAsync()
+using var cts = new CancellationTokenSource();
+
+cts.CancelAfter(2000);
+
+try
 {
-    await Task.Delay(1000);
+    await Task.Delay(10000, cts.Token);
+}
+catch (OperationCanceledException)
+{
+    Console.WriteLine("Operation cancelled");
 }
 ```
 
-Phương thức không trả về giá trị kết quả.
+### TaskCanceledException
 
-### 4.2. Task<T>
+`Task.Delay()` thường ném `TaskCanceledException` khi bị hủy trong lúc `await`.
 
-Task<T> đại diện cho một thao tác bất đồng bộ
-có kết quả kiểu T.
+`TaskCanceledException` kế thừa `OperationCanceledException`.
 
-Ví dụ:
+Do đó:
 
 ```csharp
-public async Task<int> GetNumberAsync()
-{
-    await Task.Delay(1000);
+catch (OperationCanceledException)
+```
 
-    return 100;
+có thể xử lý cả hai trường hợp.
+
+**Không nên mặc định xem mọi cancellation là lỗi HTTP 500.**
+
+---
+
+## 7. Hands-on 1: Task.Delay và CancellationToken
+
+### 7.1. Trường hợp có CancellationToken
+
+Code:
+
+```csharp
+using var cts = new CancellationTokenSource();
+
+cts.CancelAfter(2000);
+
+await Task.Delay(10000, cts.Token);
+```
+
+Kết quả thực tế:
+
+```json
+{
+  "message": "Operation was cancelled",
+  "elapsedMs": 2004,
+  "isCancellationRequested": true
 }
 ```
 
-Sử dụng:
+**Nhận xét:**
+
+- Operation không chờ đủ 10 giây.
+- Cancellation xảy ra sau khoảng 2 giây.
+- Token nhận được tín hiệu cancellation.
+
+### 7.2. Trường hợp không có CancellationToken
+
+Code:
 
 ```csharp
-int number = await GetNumberAsync();
+using var cts = new CancellationTokenSource();
+
+cts.CancelAfter(2000);
+
+await Task.Delay(10000);
 ```
 
 Kết quả:
 
 ```text
-number = 100
+Completed
 ```
 
-### 4.3. Task không phải Thread
+Thời gian thực tế: khoảng 10 giây.
 
-Task là abstraction đại diện cho một operation.
+### 7.3. Bài học
 
-Thread là đơn vị thực thi code.
+CancellationTokenSource vẫn yêu cầu cancellation sau khoảng 2 giây.
 
-Một Task không nhất thiết sở hữu một thread riêng.
-
-Một asynchronous I/O operation có thể chờ hoàn thành
-mà không cần giữ worker thread bị block.
+Nhưng `Task.Delay()` không nhận được token nên không phản ứng.
 
 ---
 
-## 5. async và await
+## 8. HttpContext.RequestAborted
 
-### async
-
-Cho phép sử dụng await trong phương thức.
-
-Ví dụ:
+ASP.NET Core cung cấp:
 
 ```csharp
-public async Task<int> GetValueAsync()
+HttpContext.RequestAborted
+```
+
+Đây là `CancellationToken` đại diện cho tín hiệu hủy HTTP request.
+
+Khi client ngắt kết nối và server phát hiện, token có thể được yêu cầu hủy.
+
+### Minimal API
+
+```csharp
+app.MapGet("/api/example",
+    async (CancellationToken ct) =>
 {
-    await Task.Delay(1000);
+    await Task.Delay(10000, ct);
 
-    return 10;
-}
+    return Results.Ok("Completed");
+});
 ```
 
-### await
+ASP.NET Core tự động cung cấp request cancellation token cho tham số `CancellationToken`.
 
-Chờ kết quả của một awaitable operation.
+Chúng ta không cần tự tạo `CancellationTokenSource` để nhận tín hiệu hủy request thông thường.
 
-Nếu Task chưa hoàn thành, await có thể tạm dừng
-phương thức mà không block thread.
+---
 
-Nếu Task đã hoàn thành, await có thể tiếp tục
-thực thi ngay lập tức.
+## 9. Hands-on 2: Client hủy HTTP Request
 
-### Lưu ý
-
-Không phải mọi phương thức trả về Task đều cần
-khai báo async.
-
-Ví dụ hợp lệ:
+### 9.1. Endpoint thử nghiệm
 
 ```csharp
-public Task<int> GetValueAsync()
+app.MapGet("/api/test-request-cancellation",
+    async (HttpContext context, CancellationToken ct) =>
 {
-    return Task.FromResult(10);
-}
+    var stopwatch =
+        System.Diagnostics.Stopwatch.StartNew();
+
+    Console.WriteLine("Request started");
+
+    try
+    {
+        await Task.Delay(10000, ct);
+
+        return Results.Ok("Completed");
+    }
+    catch (OperationCanceledException)
+        when (ct.IsCancellationRequested)
+    {
+        stopwatch.Stop();
+
+        Console.WriteLine(
+            $"Request cancelled after " +
+            $"{stopwatch.ElapsedMilliseconds} ms");
+
+        Console.WriteLine(
+            $"RequestAborted: " +
+            $"{context.RequestAborted.IsCancellationRequested}");
+
+        return Results.Empty;
+    }
+});
 ```
 
----
+### 9.2. Gửi request bằng curl
 
-## 6. Thread Pool
-
-Thread Pool quản lý và tái sử dụng các worker threads
-để thực thi công việc.
-
-ASP.NET Core sử dụng Thread Pool trong quá trình
-xử lý HTTP requests.
-
-### Với synchronous blocking
-
-Nếu nhiều requests cùng thực hiện:
-
-```csharp
-Thread.Sleep(3000);
+```bash
+curl -v --max-time 2 \
+http://localhost:5000/api/test-request-cancellation
 ```
 
-Mỗi request đang thực hiện Sleep sẽ giữ một thread
-bị block trong khoảng 3 giây.
+`localhost:5000` là địa chỉ ví dụ, cần thay bằng địa chỉ API thực tế.
 
-### Với asynchronous waiting
-
-Nếu nhiều requests cùng thực hiện:
-
-```csharp
-await Task.Delay(3000);
-```
-
-Các requests có thể cùng chờ mà không cần giữ
-một worker thread bị block cho mỗi request.
-
-### Kết luận
-
-Async giúp sử dụng worker threads hiệu quả hơn,
-đặc biệt khi ứng dụng có nhiều thao tác chờ I/O.
-
----
-
-## 7. I/O-bound và CPU-bound
-
-### I/O-bound
-
-Là công việc mà thời gian chủ yếu dành cho việc
-chờ các thao tác nhập/xuất.
-
-Ví dụ:
-
-- Truy vấn database.
-- Gọi HTTP API.
-- Đọc file.
-- Giao tiếp qua network.
-
-Với các provider hỗ trợ asynchronous I/O thực sự,
-async/await giúp tránh block thread trong lúc chờ.
-
-### CPU-bound
-
-Là công việc mà thời gian chủ yếu dành cho tính toán.
-
-Ví dụ:
-
-- Tính toán thuật toán phức tạp.
-- Xử lý dữ liệu lớn trong memory.
-- Mã hóa hoặc xử lý hình ảnh.
-
-Async/await không tự động làm công việc CPU-bound
-chạy nhanh hơn.
-
-Task.Run() có thể chuyển công việc CPU-bound sang
-Thread Pool, nhưng không làm giảm tổng lượng CPU
-cần thiết.
-
-Trong ASP.NET Core, không nên sử dụng Task.Run()
-chỉ để bọc synchronous database operations.
-
----
-
-## 8. Hands-on 1: Thread.Sleep vs Task.Delay
-
-### Mục tiêu
-
-So sánh blocking và non-blocking operations.
-
-Hai endpoint tạm thời được tạo:
+### 9.3. Kết quả server thực tế
 
 ```text
-GET /api/test-sync
-GET /api/test-async
+Request started
+Request cancelled after 1450 ms
+RequestAborted: True
 ```
 
-### Synchronous
+### 9.4. Giải thích
 
-```csharp
-Thread.Sleep(3000);
-```
+1. Client gửi HTTP request.
+2. Server bắt đầu xử lý.
+3. Client hủy request.
+4. ASP.NET Core phát hiện kết nối bị hủy.
+5. `RequestAborted` nhận tín hiệu cancellation.
+6. `Task.Delay(10000, ct)` phản ứng và kết thúc sớm.
 
-Kết quả thực nghiệm:
+### Tại sao không đúng 2000 ms?
 
-```json
-{
-  "mode": "Synchronous",
-  "threadBefore": 18,
-  "threadAfter": 18,
-  "elapsedMs": 3001
-}
-```
+`curl --max-time 2` đo tổng thời gian thực hiện request từ phía client.
 
-### Asynchronous
+Trong khi đó, `Stopwatch` trong endpoint chỉ đo thời gian từ khi server bắt đầu xử lý.
 
-```csharp
-await Task.Delay(3000);
-```
-
-Kết quả:
-
-```json
-{
-  "mode": "Asynchronous",
-  "threadBefore": 9,
-  "threadAfter": 12,
-  "elapsedMs": 3001
-}
-```
-
-### Phân tích
-
-Cả hai đều mất khoảng 3 giây.
-
-Điều này cho thấy async không nhất thiết
-giảm thời gian hoàn thành một operation.
-
-Trong trường hợp async, continuation được
-thực thi trên thread khác.
-
-Tuy nhiên, await không bắt buộc phải chuyển thread.
-
-Điểm khác biệt quan trọng nhất:
-
-- Thread.Sleep() block thread.
-- Task.Delay() không block thread trong lúc chờ.
+Vì vậy, hai khoảng thời gian không nhất thiết bằng nhau.
 
 ---
 
-## 9. Hands-on 2: Concurrent HTTP Requests
+## 10. CancellationToken Propagation
 
-### Mục tiêu
+FootballManagement sử dụng kiến trúc nhiều tầng:
 
-Quan sát khả năng xử lý nhiều HTTP requests đồng thời.
-
-Thực nghiệm:
-
-Gửi 10 requests đồng thời đến mỗi endpoint.
-
-### Kết quả
-
-| Endpoint        | Requests | Tổng thời gian |
-| --------------- | -------- | -------------- |
-| /api/test-sync  | 10       | 4.042s         |
-| /api/test-async | 10       | 3.028s         |
-
-### Nhận xét
-
-Async nhanh hơn khoảng 1.014 giây trong lần đo này.
-
-Tuy nhiên, không thể kết luận rằng async luôn
-nhanh hơn synchronous một tỷ lệ cố định.
-
-### Tại sao 10 requests không mất 30 giây?
-
-Vì các requests có thể được xử lý đồng thời.
-
-Nếu có đủ worker threads, nhiều synchronous
-requests có thể thực thi song song.
-
-Tuy nhiên, các blocking operations vẫn giữ
-worker threads trong suốt thời gian chờ.
-
-### Kết luận
-
-Async chủ yếu giúp cải thiện scalability,
-không nhất thiết cải thiện latency của từng request.
-
----
-
-## 10. Sync-over-Async Anti-pattern
-
-Ví dụ:
-
-```csharp
-public List<Player> GetPlayers()
-{
-    return _repository.GetAllAsync().Result;
-}
+```text
+API
+ |
+ v
+Application
+ |
+ v
+Infrastructure
+ |
+ v
+EF Core
+ |
+ v
+SQLite
 ```
 
-### Vấn đề
+ASP.NET Core cung cấp CancellationToken tại API.
 
-.Result block thread cho đến khi Task hoàn thành.
+Tuy nhiên, các tầng bên dưới không tự động nhận được token.
 
-Điều này có thể:
+Chúng ta phải truyền token qua từng tầng.
 
-- Làm giảm scalability.
-- Gây Thread Pool starvation.
-- Tăng thời gian chờ khi hệ thống chịu tải.
-- Gây deadlock trong một số môi trường.
-
-### Cách phù hợp
-
-```csharp
-public async Task<List<Player>> GetPlayersAsync()
-{
-    return await _repository.GetAllAsync();
-}
-```
+Đây gọi là **CancellationToken Propagation**.
 
 ### Nguyên tắc
 
-Async All The Way.
-
-Khi sử dụng asynchronous I/O, nên duy trì async
-qua các tầng gọi thay vì chuyển về synchronous
-bằng Result hoặc Wait().
+> Một operation muốn hỗ trợ request cancellation phải nhận được cancellation token và truyền nó đến các thao tác bên dưới có hỗ trợ cancellation.
 
 ---
 
-## 11. Task.FromResult()
+## 11. Áp dụng vào FootballManagement
 
-Task.FromResult() tạo một Task đã hoàn thành
-thành công và chứa kết quả.
-
-Ví dụ:
+### 11.1. IPlayerRepository
 
 ```csharp
-public Task<List<Player>> GetAllAsync()
+public interface IPlayerRepository
 {
-    var players = new List<Player>();
+    Task<List<Player>> GetAllAsync(
+        CancellationToken cancellationToken = default);
+}
+```
+
+### 11.2. PlayerRepository
+
+```csharp
+public async Task<List<Player>> GetAllAsync(
+    CancellationToken cancellationToken = default)
+{
+    return await _context.Players
+        .AsNoTracking()
+        .ToListAsync(cancellationToken);
+}
+```
+
+Điểm quan trọng:
+
+```csharp
+.ToListAsync(cancellationToken)
+```
+
+EF Core nhận cancellation token và có thể chuyển yêu cầu hủy xuống database provider.
+
+Tuy nhiên, không phải mọi database provider đều hỗ trợ cancellation giống nhau.
+
+### 11.3. InMemoryPlayerRepository
+
+```csharp
+public Task<List<Player>> GetAllAsync(
+    CancellationToken cancellationToken = default)
+{
+    var players = new List<Player>
+    {
+        // Existing sample data
+    };
 
     return Task.FromResult(players);
 }
 ```
 
-### Khi nào sử dụng?
+`Task.FromResult()` tạo một Task đã hoàn thành.
 
-Khi kết quả đã có sẵn và không cần thực hiện
-asynchronous I/O.
+Nó không thực hiện asynchronous I/O.
 
-Trong FootballManagement, InMemoryPlayerRepository
-sử dụng Task.FromResult() để đáp ứng interface
-trả về Task<List<Player>>.
+Implementation hiện tại không chủ động kiểm tra CancellationToken.
 
-### Lưu ý
-
-Task.FromResult() không tạo asynchronous I/O.
-
-Nó cũng không tự động tạo thread mới.
-
----
-
-## 12. Hands-on 3: Refactor FootballManagement
-
-### 12.1. Repository Interface
-
-Trước:
+### 11.4. IPlayerService
 
 ```csharp
-List<Player> GetAll();
-```
-
-Sau:
-
-```csharp
-Task<List<Player>> GetAllAsync();
-```
-
-### 12.2. PlayerRepository
-
-Trước:
-
-```csharp
-public List<Player> GetAll()
+public interface IPlayerService
 {
-    return _context.Players
-        .AsNoTracking()
-        .ToList();
+    Task<List<Player>> GetPlayersAsync(
+        CancellationToken cancellationToken = default);
 }
 ```
 
-Sau:
+### 11.5. PlayerService
 
 ```csharp
-public async Task<List<Player>> GetAllAsync()
+public async Task<List<Player>> GetPlayersAsync(
+    CancellationToken cancellationToken = default)
 {
-    return await _context.Players
-        .AsNoTracking()
-        .ToListAsync();
+    return await _repository.GetAllAsync(
+        cancellationToken);
 }
 ```
 
-AsNoTracking() vẫn được giữ nguyên.
+PlayerService nhận token và chuyển tiếp xuống Repository.
 
-### 12.3. InMemoryPlayerRepository
-
-Sử dụng:
+Nếu quên truyền token:
 
 ```csharp
-return Task.FromResult(players);
+return await _repository.GetAllAsync();
 ```
 
-Không cần async/await vì dữ liệu có sẵn trong memory.
+Code vẫn compile, nhưng Repository không nhận được request cancellation token.
 
-### 12.4. Service Interface
-
-Trước:
+### 11.6. Minimal API
 
 ```csharp
-List<Player> GetPlayers();
-```
-
-Sau:
-
-```csharp
-Task<List<Player>> GetPlayersAsync();
-```
-
-### 12.5. PlayerService
-
-Trước:
-
-```csharp
-public List<Player> GetPlayers()
+app.MapGet("/api/players",
+    async (
+        IPlayerService playerService,
+        CancellationToken cancellationToken) =>
 {
-    return _repository.GetAll();
-}
-```
-
-Sau:
-
-```csharp
-public async Task<List<Player>> GetPlayersAsync()
-{
-    return await _repository.GetAllAsync();
-}
-```
-
-### 12.6. Minimal API
-
-Trước:
-
-```csharp
-app.MapGet("/api/players", (IPlayerService playerService) =>
-{
-    return Results.Ok(playerService.GetPlayers());
-});
-```
-
-Sau:
-
-```csharp
-app.MapGet("/api/players", async (IPlayerService playerService) =>
-{
-    var players = await playerService.GetPlayersAsync();
+    var players = await playerService
+        .GetPlayersAsync(cancellationToken);
 
     return Results.Ok(players);
 });
 ```
 
-### Kết quả
+ASP.NET Core cung cấp request token.
 
-Người dùng đã xác nhận:
+API truyền token xuống Application.
 
-- Build thành công.
-- GET /api/players trả HTTP 200.
-- Dữ liệu Players chính xác.
+Application truyền token xuống Infrastructure.
 
-Không thay đổi database schema.
-
-Không cần tạo EF Core migration mới.
+Infrastructure truyền token vào EF Core.
 
 ---
 
-## 13. Interface Contract và Compiler Errors
+## 12. Optional Parameters
 
-Trong quá trình refactor, chúng ta gặp CS1061.
-
-### Lỗi thứ nhất
-
-```text
-'IPlayerRepository' does not contain a definition for 'GetAll'
-```
-
-Nguyên nhân:
-
-Repository interface đã đổi thành GetAllAsync(),
-nhưng PlayerService vẫn gọi GetAll().
-
-### Lỗi thứ hai
-
-```text
-'IPlayerService' does not contain a definition for 'GetPlayers'
-```
-
-Nguyên nhân:
-
-Service interface đã đổi thành GetPlayersAsync(),
-nhưng Program.cs vẫn gọi GetPlayers().
-
-### Bài học
-
-Khi thay đổi interface, cần kiểm tra:
-
-1. Interface definition.
-2. Các implementation.
-3. Các component gọi interface.
-4. Dependency Injection.
-5. Build và regression test.
-
----
-
-## 14. Exception Handling trong Async/Await
-
-Giả sử:
+Cú pháp:
 
 ```csharp
-public async Task<List<Player>> GetAllAsync()
+CancellationToken cancellationToken = default
+```
+
+cho phép người gọi không truyền tham số.
+
+Ví dụ:
+
+```csharp
+await repository.GetAllAsync();
+```
+
+Hoặc:
+
+```csharp
+await repository.GetAllAsync(cancellationToken);
+```
+
+### Ưu điểm
+
+- Tương thích với các lời gọi cũ.
+- Dễ triển khai từng bước.
+- Cho phép operation hỗ trợ cancellation khi cần.
+
+### Nhược điểm
+
+- Có thể vô tình quên truyền token.
+- Cancellation không được đảm bảo xuyên suốt.
+
+Trong hệ thống production, cần cân nhắc sử dụng tham số bắt buộc để giảm nguy cơ bỏ sót cancellation propagation.
+
+---
+
+## 13. Lỗi CS0535
+
+Trong quá trình refactor, đã gặp lỗi:
+
+```text
+error CS0535
+
+'InMemoryPlayerRepository' does not implement
+interface member
+'IPlayerRepository.GetAllAsync(CancellationToken)'
+```
+
+### Nguyên nhân
+
+Interface thay đổi từ:
+
+```csharp
+Task<List<Player>> GetAllAsync();
+```
+
+Thành:
+
+```csharp
+Task<List<Player>> GetAllAsync(
+    CancellationToken cancellationToken = default);
+```
+
+Nhưng implementation vẫn sử dụng method cũ.
+
+Trong C#, hai method có chữ ký khác nhau.
+
+**Optional parameter không thay đổi yêu cầu implementation phải khớp interface.**
+
+Sau khi cập nhật InMemoryPlayerRepository, lỗi CS0535 được giải quyết.
+
+---
+
+## 14. CancellationToken và EF Core
+
+EF Core hỗ trợ CancellationToken trong nhiều asynchronous database operations.
+
+Ví dụ:
+
+```csharp
+await context.Players
+    .AsNoTracking()
+    .ToListAsync(cancellationToken);
+```
+
+Hoặc:
+
+```csharp
+await context.SaveChangesAsync(cancellationToken);
+```
+
+Tuy nhiên, CancellationToken không đảm bảo database query luôn bị dừng ngay lập tức.
+
+Khả năng cancellation phụ thuộc vào:
+
+- Database provider.
+- Database driver.
+- Loại operation.
+- Thời điểm nhận cancellation.
+
+Đặc biệt, SQLite có những hạn chế liên quan đến asynchronous I/O.
+
+**Trong Day 9, chúng ta chưa thực nghiệm cancellation của một SQLite query thực tế.**
+
+---
+
+## 15. Async vs CancellationToken
+
+Hai khái niệm giải quyết hai vấn đề khác nhau.
+
+| Tiêu chí | Async/Await                                 | CancellationToken                           |
+| -------- | ------------------------------------------- | ------------------------------------------- |
+| Mục tiêu | Tránh block thread khi chờ asynchronous I/O | Cho phép operation phản ứng với yêu cầu hủy |
+| Cơ chế   | Bất đồng bộ                                 | Cooperative Cancellation                    |
+| Lợi ích  | Cải thiện khả năng mở rộng                  | Tránh công việc không cần thiết             |
+| Ví dụ    | `await Task.Delay(10000)`                   | `await Task.Delay(10000, ct)`               |
+
+### Kết luận
+
+**Async giúp sử dụng thread hiệu quả hơn.**
+
+**CancellationToken giúp tránh tiếp tục những công việc không còn cần thiết.**
+
+Hai cơ chế bổ sung cho nhau.
+
+---
+
+## 16. Những sai lầm thường gặp
+
+### Sai lầm 1: Nghĩ Cancel() tự động dừng Task
+
+Không chính xác.
+
+Operation phải hỗ trợ cancellation.
+
+### Sai lầm 2: Nhận token nhưng không truyền tiếp
+
+```csharp
+public async Task<List<Player>> GetPlayersAsync(
+    CancellationToken ct)
 {
-    return await _context.Players
-        .AsNoTracking()
-        .ToListAsync();
+    return await _repository.GetAllAsync();
 }
 ```
 
-Nếu truy vấn database phát sinh exception:
+Token bị mất tại Service.
 
-1. Task có thể chuyển sang trạng thái Faulted.
-2. await truyền exception đến caller.
-3. Exception tiếp tục truyền qua Service.
-4. Minimal API nhận exception nếu không được bắt.
-5. Global Exception Handler có thể xử lý.
+### Sai lầm 3: Nghĩ async luôn tạo thread mới
 
-### Điều cần nhớ
+Không chính xác.
 
-async/await không tự động nuốt exception.
+Task không đồng nghĩa với thread.
 
-Không nên sử dụng catch để trả về danh sách rỗng
-khi database thực sự gặp lỗi.
+### Sai lầm 4: Nghĩ cancellation luôn xảy ra ngay lập tức
 
-Ví dụ không phù hợp:
+Không chính xác.
 
-```csharp
-catch (Exception)
-{
-    return new List<Player>();
-}
-```
+Cancellation là cooperative.
 
-Điều này có thể khiến API trả HTTP 200
-thay vì thông báo lỗi server.
+### Sai lầm 5: Xem mọi OperationCanceledException là HTTP 500
 
----
+Không phải mọi cancellation đều là lỗi server.
 
-## 15. EF Core Async và SQLite
+Cần phân biệt:
 
-EF Core hỗ trợ:
+- Client cancellation.
+- Application timeout.
+- Unexpected server failure.
 
-```csharp
-ToListAsync()
-```
+### Sai lầm 6: Nghĩ EF Core luôn hủy được database query
 
-Tuy nhiên, SQLite provider có giới hạn về
-asynchronous I/O.
+Không chính xác.
 
-Do đó, chuyển từ ToList() sang ToListAsync()
-không đảm bảo cải thiện hiệu năng khi sử dụng SQLite.
-
-Lợi ích hiện tại của refactor:
-
-- Thực hành async/await.
-- Hiểu Task<T>.
-- Chuẩn hóa luồng async.
-- Chuẩn bị cho các database providers có hỗ trợ
-  asynchronous I/O thực sự.
+Khả năng cancellation phụ thuộc database provider.
 
 ---
 
-## 16. Những hiểu lầm cần tránh
+## 17. Kết quả Day 9
 
-### Hiểu lầm 1
+### Đã xác nhận
 
-Async luôn nhanh hơn Sync.
+- [x] Hiểu CancellationToken.
+- [x] Hiểu CancellationTokenSource.
+- [x] Hiểu Cooperative Cancellation.
+- [x] Thực nghiệm CancelAfter().
+- [x] Quan sát cancellation sau 2004 ms.
+- [x] Quan sát Task.Delay không nhận token chạy khoảng 10 giây.
+- [x] Thực nghiệm HttpContext.RequestAborted.
+- [x] Quan sát request cancellation sau 1450 ms.
+- [x] Refactor Repository và Service.
+- [x] Truyền CancellationToken qua các tầng.
+- [x] Cập nhật Minimal API.
+- [x] Build thành công.
+- [x] GET /api/players trả HTTP 200.
+- [x] Build và API regression test sau cleanup thành công.
 
-Sai.
+### Không thay đổi
 
-Async chủ yếu giúp cải thiện scalability
-trong các workload phù hợp.
-
-### Hiểu lầm 2
-
-Mỗi Task tương ứng với một Thread.
-
-Sai.
-
-Task không nhất thiết sở hữu một thread.
-
-### Hiểu lầm 3
-
-await luôn tạo thread mới.
-
-Sai.
-
-await không tự động tạo thread mới.
-
-### Hiểu lầm 4
-
-Code sau await luôn chạy trên thread khác.
-
-Sai.
-
-Continuation có thể chạy trên cùng thread
-hoặc thread khác.
-
-### Hiểu lầm 5
-
-Chỉ cần Repository sử dụng async là đủ.
-
-Chưa đúng.
-
-Các tầng gọi phía trên nên duy trì async
-để tránh blocking bằng Result hoặc Wait().
-
-### Hiểu lầm 6
-
-Task.FromResult() biến synchronous code
-thành asynchronous I/O.
-
-Sai.
-
-Task.FromResult() chỉ trả về một Task
-đã hoàn thành chứa kết quả.
+- Database schema.
+- EF Core migrations.
+- HTTP endpoint URL.
+- Successful response contract.
 
 ---
 
-## 17. Tổng kết Day 8
+## 18. Kiến thức cần ghi nhớ
 
-### Kiến thức đã học
-
-- Synchronous vs Asynchronous.
-- Task và Task<T>.
-- async và await.
-- Thread Pool.
-- Blocking vs Non-blocking.
-- Thread.Sleep vs Task.Delay.
-- I/O-bound vs CPU-bound.
-- Async scalability.
-- Task.FromResult.
-- Sync-over-Async.
-- Async All The Way.
-- EF Core ToListAsync.
-- Async exception propagation.
-
-### Hands-on đã hoàn thành
-
-1. Tạo synchronous test endpoint.
-2. Tạo asynchronous test endpoint.
-3. Quan sát Thread ID.
-4. So sánh thời gian thực thi.
-5. Gửi 10 HTTP requests đồng thời.
-6. Phân tích kết quả scalability.
-7. Refactor repository interface.
-8. Refactor repository implementations.
-9. Refactor service interface.
-10. Refactor service implementation.
-11. Refactor Minimal API endpoint.
-12. Build thành công.
-13. Kiểm tra HTTP 200 và dữ liệu Players.
-
-### Công việc còn lại
-
-- Xác nhận xóa hai endpoint thử nghiệm.
-- Regression test sau cleanup.
-- Review Git changes.
-- Commit và push.
-- Xử lý cảnh báo NU1903 trong buổi riêng.
+1. CancellationToken là tín hiệu yêu cầu hủy.
+2. CancellationTokenSource phát tín hiệu cancellation.
+3. Cancel() không cưỡng chế dừng Task.
+4. Cancellation là cooperative.
+5. Task.Delay phải nhận token để phản ứng.
+6. ASP.NET Core cung cấp RequestAborted.
+7. Minimal API tự động bind CancellationToken.
+8. Token phải được truyền qua từng tầng.
+9. EF Core hỗ trợ cancellation nhưng phụ thuộc provider.
+10. Optional parameter không thay đổi interface signature.
+11. Async và cancellation giải quyết hai vấn đề khác nhau.
+12. Không phải mọi cancellation đều là lỗi HTTP 500.
 
 ---
 
-## 18. Câu hỏi tự ôn tập
+## 19. Các vấn đề cần theo dõi
 
-1. Task khác Thread như thế nào?
-2. Tại sao Task.Delay() không block thread?
-3. async có luôn làm API nhanh hơn không?
-4. Tại sao .Result có thể gây Thread Pool starvation?
-5. Khi nào nên sử dụng Task.FromResult()?
-6. Tại sao nên áp dụng Async All The Way?
-7. Exception truyền qua await như thế nào?
-8. Vì sao ToListAsync() không đảm bảo cải thiện
-   hiệu năng với SQLite?
-9. Sự khác biệt giữa I/O-bound và CPU-bound là gì?
-10. Tại sao thay đổi interface có thể gây CS1061?
+- Chưa kiểm chứng cancellation trên SQLite query thực tế.
+- Chưa xác minh cancellation-specific logging.
+- Chưa xác minh Git commit/push của Day 9.
+- Cần xử lý NU1903 dependency warnings.
+- Cần tiếp tục kiểm tra exception handling trong production.
 
 ---
 
-## 19. Chuẩn bị Day 9
+## 20. Chuẩn bị Day 10
 
-Chủ đề đề xuất:
+**Chủ đề:** Logging & Observability Fundamentals
 
-CancellationToken và Request Cancellation.
+### Nội dung dự kiến
 
-Các câu hỏi cần tìm hiểu:
+- `ILogger<T>`
+- Logging Levels
+- Structured Logging
+- Logging Scopes
+- Correlation ID
+- TraceIdentifier
+- Logs vs Metrics vs Traces
+- Exception Logging
+- Cancellation-aware Logging
+- Sensitive Data Protection
 
-- Nếu client hủy HTTP request thì server có tiếp tục
-  thực hiện database query không?
-- CancellationToken hoạt động như thế nào?
-- Làm sao truyền CancellationToken qua các tầng?
-- EF Core hỗ trợ cancellation ra sao?
-- OperationCanceledException có phải lúc nào cũng
-  là lỗi HTTP 500 không?
+### Mục tiêu
 
-Day 9 sẽ tiếp tục phát triển trực tiếp trên
-luồng async vừa triển khai trong FootballManagement.
+Hiểu cách quan sát hành vi của một backend application trong môi trường thực tế, đặc biệt khi xảy ra lỗi, request cancellation hoặc performance issues.
+
+---

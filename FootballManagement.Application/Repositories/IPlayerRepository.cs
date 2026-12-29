@@ -4,5 +4,5 @@ namespace FootballManagement.Application.Repositories;
 
 public interface IPlayerRepository
 {
-  Task<List<Player>> GetAllAsync();
+  Task<List<Player>> GetAllAsync(CancellationToken cancellationToken = default);
 }

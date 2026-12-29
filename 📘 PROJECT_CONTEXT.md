@@ -1698,4 +1698,529 @@ Do not automatically change existing interfaces.
 Inspect the current implementation and discuss
 the impact before refactoring.
 
-Preserve existing API behavior.
+## Preserve existing API behavior.
+
+## 17. Day 9: CancellationToken and Request Cancellation
+
+Status: COMPLETED
+
+Completion date: 2026-12-30
+
+### 17.1. Learning Objectives
+
+Day 9 focused on understanding cooperative cancellation
+in asynchronous .NET applications and propagating
+cancellation signals across the FootballManagement layers.
+
+Topics studied:
+
+- CancellationToken
+- CancellationTokenSource
+- Cooperative Cancellation
+- Cancel()
+- CancelAfter()
+- IsCancellationRequested
+- OperationCanceledException
+- TaskCanceledException
+- HttpContext.RequestAborted
+- Minimal API CancellationToken binding
+- CancellationToken propagation
+- EF Core cancellation support
+- Optional parameters
+- Interface contract compatibility
+
+### 17.2. CancellationToken Fundamentals
+
+CancellationToken represents a cancellation signal
+that can be passed to an operation.
+
+CancellationTokenSource manages cancellation requests.
+
+Example:
+
+    using var cts = new CancellationTokenSource();
+
+    CancellationToken token = cts.Token;
+
+    cts.Cancel();
+
+After Cancel() is called:
+
+    token.IsCancellationRequested == true
+
+Important:
+
+Cancellation is cooperative.
+
+Calling Cancel() does not forcibly terminate an operation.
+
+The operation must support or explicitly check
+the cancellation token.
+
+### 17.3. Cooperative Cancellation Experiment
+
+A temporary endpoint was implemented to compare
+Task.Delay() with and without CancellationToken.
+
+Configuration:
+
+    using var cts = new CancellationTokenSource();
+
+    cts.CancelAfter(2000);
+
+    await Task.Delay(10000, cts.Token);
+
+Verified result:
+
+- Cancellation requested after approximately 2 seconds.
+- Operation canceled after 2004 milliseconds.
+- IsCancellationRequested returned true.
+
+Observed response:
+
+    {
+      "message": "Operation was cancelled",
+      "elapsedMs": 2004,
+      "isCancellationRequested": true
+    }
+
+The experiment was repeated without passing the token:
+
+    await Task.Delay(10000);
+
+Verified result:
+
+- Operation completed normally.
+- Execution took approximately 10 seconds.
+- CancellationTokenSource still requested cancellation.
+- Task.Delay did not react because no token was supplied.
+
+Key conclusion:
+
+CancellationTokenSource.Cancel() does not automatically
+cancel operations that do not observe its token.
+
+### 17.4. ASP.NET Core Request Cancellation
+
+ASP.NET Core exposes request cancellation through:
+
+    HttpContext.RequestAborted
+
+Minimal APIs can receive the request cancellation token
+directly through a CancellationToken parameter.
+
+Example:
+
+    app.MapGet("/api/example",
+        async (CancellationToken cancellationToken) =>
+    {
+        await Task.Delay(10000, cancellationToken);
+
+        return Results.Ok("Completed");
+    });
+
+ASP.NET Core binds the CancellationToken parameter
+to the current HTTP request cancellation token.
+
+When the client disconnects and the server detects
+the disconnection, cancellation can be requested.
+
+However, downstream operations must still cooperate
+with cancellation.
+
+### 17.5. Request Cancellation Experiment
+
+A temporary endpoint was implemented:
+
+    GET /api/test-request-cancellation
+
+The endpoint executed:
+
+    await Task.Delay(10000, ct);
+
+The client request was canceled using curl
+with a two-second maximum request duration.
+
+Observed server logs:
+
+    Request started
+    Request cancelled after 1450 ms
+    RequestAborted: True
+
+Verified conclusions:
+
+1. ASP.NET Core detected request cancellation.
+2. HttpContext.RequestAborted was signaled.
+3. Task.Delay reacted to the cancellation token.
+4. The operation ended before the original
+   ten-second delay completed.
+
+The measured server-side duration was not exactly
+two seconds because client and server measurements
+have different starting points.
+
+### 17.6. Source Code Inspection
+
+The user provided the contents of six source files:
+
+- IPlayerRepository.cs
+- PlayerRepository.cs
+- InMemoryPlayerRepository.cs
+- IPlayerService.cs
+- PlayerService.cs
+- Program.cs
+
+The files were inspected before refactoring.
+
+The implementation initially used asynchronous methods
+without CancellationToken parameters.
+
+Repository contract:
+
+    Task<List<Player>> GetAllAsync();
+
+Service contract:
+
+    Task<List<Player>> GetPlayersAsync();
+
+EF Core query:
+
+    _context.Players.AsNoTracking().ToListAsync();
+
+### 17.7. CancellationToken Refactoring
+
+The application was updated to propagate cancellation
+through API, Application, and Infrastructure layers.
+
+#### IPlayerRepository
+
+Updated contract:
+
+    Task<List<Player>> GetAllAsync(
+        CancellationToken cancellationToken = default);
+
+#### PlayerRepository
+
+Updated implementation:
+
+    public async Task<List<Player>> GetAllAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.Players
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+    }
+
+AsNoTracking() was preserved.
+
+#### InMemoryPlayerRepository
+
+The method signature was updated to implement
+the new repository interface.
+
+The existing sample data and Task.FromResult()
+implementation were preserved.
+
+Task.FromResult() does not perform asynchronous I/O.
+
+The in-memory implementation does not actively
+observe cancellation in its current form.
+
+#### IPlayerService
+
+Updated contract:
+
+    Task<List<Player>> GetPlayersAsync(
+        CancellationToken cancellationToken = default);
+
+#### PlayerService
+
+Updated implementation:
+
+    public async Task<List<Player>> GetPlayersAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await _repository.GetAllAsync(
+            cancellationToken);
+    }
+
+#### Minimal API
+
+Updated endpoint:
+
+    app.MapGet("/api/players",
+        async (
+            IPlayerService playerService,
+            CancellationToken cancellationToken) =>
+    {
+        var players = await playerService
+            .GetPlayersAsync(cancellationToken);
+
+        return Results.Ok(players);
+    });
+
+The endpoint URL and successful response contract
+were preserved.
+
+### 17.8. Updated Request Flow
+
+    HTTP GET /api/players
+              |
+              v
+    Minimal API
+    CancellationToken
+              |
+              v
+    IPlayerService.GetPlayersAsync(token)
+              |
+              v
+    PlayerService.GetPlayersAsync(token)
+              |
+              v
+    IPlayerRepository.GetAllAsync(token)
+              |
+              v
+    PlayerRepository.GetAllAsync(token)
+              |
+              v
+    EF Core ToListAsync(token)
+              |
+              v
+    SQLite
+
+Important:
+
+CancellationToken must be explicitly propagated
+through each application layer.
+
+ASP.NET Core does not automatically inject
+the request token into arbitrary service
+and repository method calls.
+
+### 17.9. Optional Parameters
+
+The following declaration was introduced:
+
+    CancellationToken cancellationToken = default
+
+This allows callers to omit the argument.
+
+Example:
+
+    await repository.GetAllAsync();
+
+However, omitting the argument means the method
+does not receive the original request cancellation signal.
+
+Optional parameters improve compatibility
+with existing call sites.
+
+They also introduce the risk of accidentally
+forgetting to propagate cancellation.
+
+### 17.10. Interface Compatibility Experiment
+
+During refactoring, the user observed:
+
+    error CS0535
+
+    'InMemoryPlayerRepository' does not implement
+    interface member
+    'IPlayerRepository.GetAllAsync(CancellationToken)'
+
+Cause:
+
+The interface method signature was updated,
+but InMemoryPlayerRepository still implemented
+the old parameterless signature.
+
+Important learning:
+
+An optional parameter does not make two
+different method signatures equivalent.
+
+All implementations must satisfy the
+updated interface contract.
+
+The user correctly predicted this error.
+
+### 17.11. Verified Results
+
+Confirmed by the user:
+
+- Cooperative cancellation experiment completed.
+- Cancellation after approximately 2004 ms observed.
+- Task.Delay without token completed after approximately 10 seconds.
+- RequestAborted cancellation experiment completed.
+- Request cancellation observed after 1450 ms.
+- RequestAborted.IsCancellationRequested returned true.
+- Repository and service cancellation refactoring completed.
+- Minimal API updated.
+- Solution build succeeded.
+- GET /api/players returned HTTP 200.
+- Post-cleanup build and API regression checks passed.
+
+The user was instructed to remove temporary endpoints.
+
+Post-cleanup build and API success were confirmed.
+
+The final source code after cleanup was not
+independently re-inspected.
+
+No database schema changes were required.
+
+No EF Core migration was required.
+
+### 17.12. Important Limitations
+
+EF Core accepts CancellationToken in asynchronous
+query methods such as ToListAsync().
+
+However, actual cancellation depends on
+the database provider and underlying operation.
+
+SQLite has limitations regarding asynchronous I/O.
+
+The Day 9 experiments verified cancellation
+using Task.Delay(), not a long-running SQLite query.
+
+Therefore:
+
+- Request cancellation behavior was verified.
+- CancellationToken propagation was implemented.
+- Actual SQLite query cancellation was not verified.
+- Database performance improvements were not measured.
+
+### 17.13. Exception Handling Considerations
+
+OperationCanceledException can represent
+an expected cancellation rather than
+an unexpected application failure.
+
+When the client disconnects, sending an HTTP
+response may no longer be possible.
+
+Cancellation-related logging and exception
+handling should distinguish expected
+request cancellation from genuine server errors.
+
+The existing Global Exception Handler was not
+reported as modified during Day 9.
+
+Cancellation-specific production exception
+handling remains a future improvement.
+
+### 17.14. Security Warnings
+
+The following NU1903 warnings were observed:
+
+- Microsoft.OpenApi 2.0.0
+- SQLitePCLRaw.lib.e_sqlite3 2.1.11
+
+These warnings indicate known high-severity
+dependency vulnerabilities.
+
+They did not cause the CS0535 compilation error.
+
+Dependency remediation remains pending.
+
+### 17.15. Key Learning Outcomes
+
+1. CancellationToken carries cancellation signals.
+2. CancellationTokenSource requests cancellation.
+3. Cancellation is cooperative.
+4. Cancel() does not forcibly terminate operations.
+5. CancelAfter() schedules a cancellation request.
+6. Task.Delay() must receive a token to react.
+7. ASP.NET Core exposes HttpContext.RequestAborted.
+8. Minimal APIs can automatically bind request tokens.
+9. CancellationToken must propagate across layers.
+10. EF Core supports cancellation token parameters.
+11. Database providers may have cancellation limitations.
+12. Optional parameters preserve call-site compatibility.
+13. Interface implementations must match updated signatures.
+14. Cancellation does not automatically imply HTTP 500.
+15. Async and cancellation solve different problems.
+
+### 17.16. Remaining Verification
+
+- Review final Git diff and staged changes.
+- Confirm temporary endpoints are absent from final source.
+- Confirm local database and secrets are not staged.
+- Confirm Git commit and push status.
+- Investigate NU1903 dependency vulnerabilities.
+- Review cancellation-specific exception logging.
+
+---
+
+## 18. Next Session: Day 10
+
+Proposed topic:
+
+Logging and Observability Fundamentals
+
+### 18.1. Learning Objectives
+
+1. Understand why production applications need logging.
+2. Learn ASP.NET Core ILogger<T>.
+3. Understand structured logging.
+4. Learn logging levels:
+   - Trace
+   - Debug
+   - Information
+   - Warning
+   - Error
+   - Critical
+5. Understand logging scopes.
+6. Understand correlation IDs and TraceIdentifier.
+7. Distinguish logs, metrics, and traces.
+8. Understand logging during exception handling.
+9. Learn how to avoid logging sensitive information.
+
+### 18.2. Proposed Hands-on
+
+- Inspect existing ASP.NET Core logging configuration.
+- Introduce ILogger<T> through Dependency Injection.
+- Add structured logs to the Player retrieval flow.
+- Observe logs during successful API requests.
+- Examine logging behavior during exceptions.
+- Discuss cancellation-aware logging.
+- Explore HTTP request correlation.
+- Review logging overhead and sensitive data risks.
+
+### 18.3. Architectural Considerations
+
+Logging is a cross-cutting concern.
+
+Potential affected components:
+
+- FootballManagement.API
+- FootballManagement.Application
+- FootballManagement.Infrastructure
+
+Avoid adding unnecessary logging dependencies
+to the Domain layer.
+
+Do not automatically introduce third-party
+logging frameworks.
+
+Start with the built-in ASP.NET Core
+logging abstractions.
+
+### 18.4. Important Rules
+
+Before implementing Day 10:
+
+1. Inspect current source code.
+2. Inspect appsettings logging configuration.
+3. Review existing Global Exception Handler.
+4. Explain proposed changes.
+5. Discuss significant architectural changes.
+6. Implement incrementally.
+7. Verify logs using actual runtime output.
+8. Preserve existing HTTP response behavior.
+
+Do not claim logging behavior is verified
+until runtime evidence is available.
+
+---

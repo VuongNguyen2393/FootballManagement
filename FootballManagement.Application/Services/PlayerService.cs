@@ -9,8 +9,8 @@ public class PlayerService : IPlayerService
   {
     _repository = repository;
   }
-  public async Task<List<Player>> GetPlayersAsync()
+  public async Task<List<Player>> GetPlayersAsync(CancellationToken cancellationToken = default)
   {
-    return await _repository.GetAllAsync();
+    return await _repository.GetAllAsync(cancellationToken);
   }
 }

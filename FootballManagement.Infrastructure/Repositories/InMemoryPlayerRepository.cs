@@ -5,7 +5,7 @@ namespace FootballManagement.Infrastructure.Repositories;
 
 public class InMemoryPlayerRepository : IPlayerRepository
 {
-  public Task<List<Player>> GetAllAsync()
+  public Task<List<Player>> GetAllAsync(CancellationToken cancellationToken = default)
   {
     var players = new List<Player>
     {

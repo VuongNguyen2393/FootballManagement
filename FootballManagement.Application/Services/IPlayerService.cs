@@ -5,5 +5,5 @@ namespace FootballManagement.Application.Services;
 
 public interface IPlayerService
 {
-  Task<List<Player>> GetPlayersAsync();
+  Task<List<Player>> GetPlayersAsync(CancellationToken cancellationToken = default);
 }

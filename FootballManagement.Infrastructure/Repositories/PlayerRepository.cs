@@ -13,8 +13,8 @@ public class PlayerRepository : IPlayerRepository
     _context = context;
   }
 
-  public async Task<List<Player>> GetAllAsync()
+  public async Task<List<Player>> GetAllAsync(CancellationToken cancellationToken = default)
   {
-    return await _context.Players.AsNoTracking().ToListAsync();
+    return await _context.Players.AsNoTracking().ToListAsync(cancellationToken);
   }
 }
