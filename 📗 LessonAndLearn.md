@@ -1,771 +1,599 @@
-# Day 9 - CancellationToken & Request Cancellation
+# Day 10 - Logging & Observability Fundamentals
 
-**Dự án:** FootballManagement  
-**Ngày hoàn thành:** 30/12/2026  
-**Trạng thái:** Completed  
-**Công nghệ:** .NET 10, ASP.NET Core Minimal API, EF Core, SQLite
+**Ngày học:** 31/12/2026
 
----
+**Dự án:** FootballManagement
 
-## 1. Mục tiêu bài học
-
-Sau Day 9, cần hiểu:
-
-1. CancellationToken là gì.
-2. CancellationTokenSource hoạt động như thế nào.
-3. Cooperative Cancellation là gì.
-4. Sự khác biệt giữa `Cancel()` và `CancelAfter()`.
-5. Cách Task phản ứng với cancellation.
-6. `HttpContext.RequestAborted` hoạt động như thế nào.
-7. Cách truyền CancellationToken qua nhiều tầng.
-8. Cách EF Core hỗ trợ cancellation.
-9. Tại sao optional parameter không thay đổi interface contract.
-10. Cách áp dụng cancellation vào FootballManagement.
+**Trạng thái:** COMPLETED (Core Logging Fundamentals)
 
 ---
 
-## 2. CancellationToken là gì?
+# 1. Mục tiêu bài học
 
-`CancellationToken` là một `struct` trong .NET, đại diện cho tín hiệu yêu cầu hủy một operation.
+Sau Day 10, cần hiểu:
+
+1. Logging là gì và tại sao cần Logging.
+2. ILogger<T> hoạt động như thế nào.
+3. Logging Levels.
+4. Structured Logging.
+5. Logging và Exception Handling khác nhau thế nào.
+6. Global Exception Handler ghi log ra sao.
+7. Logging Scope và Correlation ID là gì.
+
+---
+
+# 2. Logging là gì?
+
+Logging là quá trình ghi lại các sự kiện
+xảy ra trong quá trình ứng dụng hoạt động.
 
 Ví dụ:
 
-```csharp
-CancellationToken cancellationToken;
+```text
+Starting to retrieve players
+
+Successfully retrieved 1 players
 ```
 
-CancellationToken **không trực tiếp dừng một Task**.
+Logging giúp developer:
 
-Nó cho phép operation biết rằng đã có yêu cầu hủy.
+- Theo dõi hoạt động ứng dụng.
+- Điều tra lỗi production.
+- Xác định vị trí phát sinh exception.
+- Quan sát database operations.
+- Phân tích những tình huống bất thường.
 
-Operation cần hỗ trợ hoặc chủ động kiểm tra tín hiệu đó.
+Logging không tự động sửa lỗi.
 
-### Ví dụ thực tế
-
-Một HTTP request đang thực hiện truy vấn database.
-
-Client đóng trình duyệt trước khi truy vấn hoàn thành.
-
-Nếu server tiếp tục thực hiện công việc không còn cần thiết, tài nguyên có thể bị lãng phí.
-
-CancellationToken giúp operation có cơ hội dừng sớm.
+Logging cung cấp thông tin để developer
+hiểu và điều tra vấn đề.
 
 ---
 
-## 3. CancellationTokenSource
+# 3. ILogger<T>
 
-`CancellationTokenSource` là đối tượng quản lý việc phát tín hiệu cancellation.
+ILogger<T> là logging abstraction của .NET.
 
 Ví dụ:
 
 ```csharp
-using var cts = new CancellationTokenSource();
-
-CancellationToken token = cts.Token;
+ILogger<PlayerService>
 ```
 
 Trong đó:
 
-| Thành phần              | Vai trò                                    |
-| ----------------------- | ------------------------------------------ |
-| CancellationTokenSource | Quản lý yêu cầu cancellation               |
-| CancellationToken       | Truyền tín hiệu cancellation đến operation |
-| Cancel()                | Yêu cầu cancellation                       |
-| CancelAfter()           | Lên lịch yêu cầu cancellation              |
-| IsCancellationRequested | Kiểm tra tín hiệu cancellation             |
+- ILogger là interface.
+- T là generic type.
+- PlayerService xác định logging category.
 
-Để yêu cầu cancellation:
+Logging category thường là tên đầy đủ
+của class bao gồm namespace.
 
-```csharp
-cts.Cancel();
+Ví dụ:
+
+```text
+FootballManagement.Application.Services.PlayerService
 ```
 
-Sau khi gọi:
+## 3.1. Constructor Injection
 
 ```csharp
-token.IsCancellationRequested
+private readonly ILogger<PlayerService> _logger;
+
+public PlayerService(
+    IPlayerRepository repository,
+    ILogger<PlayerService> logger)
+{
+    _repository = repository;
+    _logger = logger;
+}
 ```
 
-Kết quả:
+ASP.NET Core có thể inject ILogger<T>
+thông qua Dependency Injection.
+
+Logging services được đăng ký mặc định
+khi sử dụng:
 
 ```csharp
-true
+var builder = WebApplication.CreateBuilder(args);
 ```
 
-**Lưu ý:** `Cancel()` không có nghĩa là mọi Task lập tức dừng.
+Không cần đăng ký thủ công ILogger<T>
+trong Program.cs đối với cấu hình mặc định.
 
 ---
 
-## 4. Cooperative Cancellation
+# 4. Logging Abstractions Package
 
-### 4.1. Khái niệm
+Trong FootballManagement:
 
-Cooperative Cancellation nghĩa là operation **hợp tác với yêu cầu hủy**.
-
-Có hai thành phần:
-
-1. Bên yêu cầu cancellation.
-2. Bên thực hiện operation và phản ứng với cancellation.
-
-### 4.2. Ví dụ
-
-```csharp
-using var cts = new CancellationTokenSource();
-
-cts.CancelAfter(2000);
-
-await Task.Delay(10000, cts.Token);
+```text
+FootballManagement.API
+FootballManagement.Application
 ```
 
-Giải thích:
+là hai C# projects riêng biệt.
 
-- `Task.Delay()` được yêu cầu chờ 10 giây.
-- `CancelAfter(2000)` lên lịch yêu cầu hủy sau khoảng 2 giây.
-- `Task.Delay()` nhận được token.
-- Khi cancellation được yêu cầu, Task bị hủy.
-
-Nếu không truyền token:
+Application project ban đầu không nhận diện:
 
 ```csharp
-await Task.Delay(10000);
+ILogger<PlayerService>
 ```
 
-`Task.Delay()` không nhận được tín hiệu cancellation và vẫn hoàn thành sau khoảng 10 giây.
+Observed error:
 
-### Kết luận
+```text
+The type or namespace name 'Extensions'
+does not exist in the namespace 'Microsoft'
+```
 
-> CancellationTokenSource phát tín hiệu hủy, nhưng operation phải hỗ trợ hoặc kiểm tra tín hiệu đó để phản ứng.
+Nguyên nhân phù hợp với kết quả kiểm tra:
+
+Application project thiếu logging assembly reference.
+
+Giải pháp:
+
+```bash
+dotnet add \
+    FootballManagement.Application/FootballManagement.Application.csproj \
+    package Microsoft.Extensions.Logging.Abstractions
+```
+
+Sau đó import:
+
+```csharp
+using Microsoft.Extensions.Logging;
+```
+
+Người học đã xác nhận lỗi được giải quyết.
+
+## Kiến thức quan trọng
+
+Cần phân biệt ba khái niệm:
+
+### Dependency Injection Registration
+
+Quyết định service có thể được resolve
+tại runtime hay không.
+
+### Assembly / Package Reference
+
+Quyết định compiler có thể nhận diện
+một type hay không.
+
+### Using Directive
+
+Cho phép sử dụng type mà không cần
+ghi đầy đủ namespace.
 
 ---
 
-## 5. Cancel() và CancelAfter()
+# 5. Logging Levels
 
-### 5.1. Cancel()
+.NET cung cấp các logging levels:
 
-```csharp
-cts.Cancel();
-```
-
-Yêu cầu cancellation ngay khi được gọi.
-
-### 5.2. CancelAfter()
-
-```csharp
-cts.CancelAfter(2000);
-```
-
-Lên lịch yêu cầu cancellation sau khoảng 2000 ms.
-
-### So sánh
-
-| Phương thức         | Ý nghĩa                                |
-| ------------------- | -------------------------------------- |
-| `Cancel()`          | Yêu cầu cancellation ngay              |
-| `CancelAfter(2000)` | Yêu cầu cancellation sau khoảng 2 giây |
-
-**Quan trọng:** `CancelAfter()` không đảm bảo operation chắc chắn kết thúc sau đúng khoảng thời gian được chỉ định.
-
-Thời điểm dừng thực tế phụ thuộc vào khả năng hỗ trợ cancellation của operation.
-
----
-
-## 6. OperationCanceledException
-
-Khi một operation hỗ trợ cancellation, nó có thể kết thúc bằng `OperationCanceledException`.
+| Level       | Ý nghĩa                    |
+| ----------- | -------------------------- |
+| Trace       | Thông tin cực kỳ chi tiết  |
+| Debug       | Thông tin hỗ trợ debugging |
+| Information | Hoạt động bình thường      |
+| Warning     | Tình huống bất thường      |
+| Error       | Operation thất bại         |
+| Critical    | Lỗi nghiêm trọng           |
 
 Ví dụ:
 
 ```csharp
-using var cts = new CancellationTokenSource();
-
-cts.CancelAfter(2000);
-
-try
-{
-    await Task.Delay(10000, cts.Token);
-}
-catch (OperationCanceledException)
-{
-    Console.WriteLine("Operation cancelled");
-}
+_logger.LogInformation(
+    "Starting to retrieve players");
 ```
-
-### TaskCanceledException
-
-`Task.Delay()` thường ném `TaskCanceledException` khi bị hủy trong lúc `await`.
-
-`TaskCanceledException` kế thừa `OperationCanceledException`.
-
-Do đó:
 
 ```csharp
-catch (OperationCanceledException)
+_logger.LogWarning(
+    "Player retrieval was cancelled");
 ```
 
-có thể xử lý cả hai trường hợp.
+```csharp
+_logger.LogError(
+    "Failed to retrieve players");
+```
 
-**Không nên mặc định xem mọi cancellation là lỗi HTTP 500.**
+Lưu ý:
+
+Không phải mọi exception đều nên
+được ghi ở Error level.
+
+Ví dụ:
+
+Client chủ động hủy request có thể là
+hành vi bình thường.
+
+Logging level phải phù hợp với ngữ cảnh.
 
 ---
 
-## 7. Hands-on 1: Task.Delay và CancellationToken
+# 6. Structured Logging
 
-### 7.1. Trường hợp có CancellationToken
+Structured Logging sử dụng message templates
+và named properties.
 
-Code:
+## 6.1. String Interpolation
 
 ```csharp
-using var cts = new CancellationTokenSource();
-
-cts.CancelAfter(2000);
-
-await Task.Delay(10000, cts.Token);
+_logger.LogInformation(
+    $"Retrieved {count} players");
 ```
 
-Kết quả thực tế:
+Ở đây, giá trị count được đưa trực tiếp
+vào chuỗi trước khi logging.
+
+## 6.2. Structured Logging
+
+```csharp
+_logger.LogInformation(
+    "Retrieved {PlayerCount} players",
+    count);
+```
+
+Trong trường hợp này:
+
+```text
+PlayerCount
+```
+
+là tên structured property.
+
+Logging provider có thể lưu property
+này riêng biệt để phục vụ truy vấn.
+
+Ưu điểm:
+
+- Dễ tìm kiếm.
+- Dễ lọc.
+- Dễ phân tích.
+- Hữu ích trong hệ thống observability.
+
+Ví dụ:
+
+```text
+PlayerCount > 100
+```
+
+Khả năng truy vấn phụ thuộc vào
+logging provider và storage backend.
+
+---
+
+# 7. Hands-on: PlayerService Logging
+
+Đã bổ sung ILogger<PlayerService>
+thông qua Constructor Injection.
+
+Implementation pattern:
+
+```csharp
+public async Task<List<Player>> GetPlayersAsync(
+    CancellationToken cancellationToken = default)
+{
+    _logger.LogInformation(
+        "Starting to retrieve players");
+
+    var players = await _repository.GetAllAsync(
+        cancellationToken);
+
+    _logger.LogInformation(
+        "Successfully retrieved {PlayerCount} players",
+        players.Count);
+
+    return players;
+}
+```
+
+## Giải thích
+
+Bước 1:
+
+Ghi log trước khi truy vấn database.
+
+Bước 2:
+
+Gọi Repository bất đồng bộ.
+
+Bước 3:
+
+Truyền CancellationToken xuống Repository.
+
+Bước 4:
+
+Ghi log số lượng players nhận được.
+
+Bước 5:
+
+Trả kết quả về API.
+
+## Runtime Result
+
+Observed:
+
+```text
+info: FootballManagement.Application.Services.PlayerService[0]
+      Starting to retrieve players
+```
+
+```text
+info: FootballManagement.Application.Services.PlayerService[0]
+      Successfully retrieved 1 players
+```
+
+EF Core cũng ghi log:
+
+```text
+Executed DbCommand (4ms)
+
+SELECT "p"."Id", "p"."Name", "p"."Position"
+FROM "Players" AS "p"
+```
+
+Kết luận:
+
+ILogger<PlayerService> đã hoạt động.
+
+---
+
+# 8. Exception Logging
+
+Một temporary endpoint được tạo:
+
+```csharp
+app.MapGet("/api/test-error", () =>
+{
+    throw new InvalidOperationException(
+        "Simulated database failure");
+});
+```
+
+Khi gọi endpoint:
+
+```http
+GET /api/test-error
+```
+
+API trả về:
 
 ```json
 {
-  "message": "Operation was cancelled",
-  "elapsedMs": 2004,
-  "isCancellationRequested": true
+  "title": "Internal Server Error",
+  "status": 500,
+  "detail": "An unexpected error occurred"
 }
 ```
 
-**Nhận xét:**
-
-- Operation không chờ đủ 10 giây.
-- Cancellation xảy ra sau khoảng 2 giây.
-- Token nhận được tín hiệu cancellation.
-
-### 7.2. Trường hợp không có CancellationToken
-
-Code:
-
-```csharp
-using var cts = new CancellationTokenSource();
-
-cts.CancelAfter(2000);
-
-await Task.Delay(10000);
-```
-
-Kết quả:
+Console ghi:
 
 ```text
-Completed
+fail: Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware[1]
+
+An unhandled exception has occurred
+while executing the request.
+
+System.InvalidOperationException:
+Simulated database failure
 ```
 
-Thời gian thực tế: khoảng 10 giây.
+## Tại sao không cần LogError()?
 
-### 7.3. Bài học
+Trong thử nghiệm này:
 
-CancellationTokenSource vẫn yêu cầu cancellation sau khoảng 2 giây.
+ExceptionHandlerMiddleware đã ghi
+nhận unhandled exception.
 
-Nhưng `Task.Delay()` không nhận được token nên không phản ứng.
+Nếu PlayerService cũng ghi cùng exception,
+chúng ta có thể tạo duplicate logs.
+
+Ví dụ:
+
+```csharp
+catch (Exception ex)
+{
+    _logger.LogError(
+        ex,
+        "Failed to retrieve players");
+
+    throw;
+}
+```
+
+Không nhất thiết phải thêm đoạn code
+này nếu middleware đã ghi đầy đủ thông tin.
+
+## Kết luận
+
+Logging và Exception Handling khác nhau.
+
+Logging:
+
+Ghi nhận sự kiện để điều tra.
+
+Exception Handling:
+
+Xử lý exception và chuyển thành
+HTTP response phù hợp.
 
 ---
 
-## 8. HttpContext.RequestAborted
+# 9. Logging Scope
 
-ASP.NET Core cung cấp:
+Logging Scope cho phép bổ sung contextual
+information vào các log entries.
 
-```csharp
-HttpContext.RequestAborted
-```
-
-Đây là `CancellationToken` đại diện cho tín hiệu hủy HTTP request.
-
-Khi client ngắt kết nối và server phát hiện, token có thể được yêu cầu hủy.
-
-### Minimal API
+Ví dụ:
 
 ```csharp
-app.MapGet("/api/example",
-    async (CancellationToken ct) =>
+using (logger.BeginScope(
+    new Dictionary<string, object>
+    {
+        ["RequestId"] = context.TraceIdentifier
+    }))
 {
-    await Task.Delay(10000, ct);
-
-    return Results.Ok("Completed");
-});
+    await next(context);
+}
 ```
 
-ASP.NET Core tự động cung cấp request cancellation token cho tham số `CancellationToken`.
+## HttpContext.TraceIdentifier
 
-Chúng ta không cần tự tạo `CancellationTokenSource` để nhận tín hiệu hủy request thông thường.
+ASP.NET Core cung cấp một identifier
+cho mỗi HTTP request.
+
+Ví dụ:
+
+```text
+Request A: 0HMT123:00000001
+
+Request B: 0HMT123:00000002
+```
+
+Các requests khác nhau thông thường
+có TraceIdentifier khác nhau.
+
+Mục đích:
+
+- Phân biệt HTTP requests.
+- Liên kết logs của cùng request.
+- Hỗ trợ troubleshooting.
+
+## Kết quả thực nghiệm
+
+Logging middleware đã được thử nghiệm.
+
+Tuy nhiên, RequestId không xuất hiện
+trong console output.
+
+Việc hiển thị Logging Scope
+chưa được xác minh thành công.
+
+Trạng thái:
+
+NOT COMPLETED.
+
+Nội dung này sẽ được học lại
+khi phù hợp.
 
 ---
 
-## 9. Hands-on 2: Client hủy HTTP Request
+# 10. MSBuild Troubleshooting
 
-### 9.1. Endpoint thử nghiệm
+Trong quá trình thực hành, API project
+gặp hai lỗi MSBuild.
 
-```csharp
-app.MapGet("/api/test-request-cancellation",
-    async (HttpContext context, CancellationToken ct) =>
-{
-    var stopwatch =
-        System.Diagnostics.Stopwatch.StartNew();
+## 10.1. MSB3021
 
-    Console.WriteLine("Request started");
+Observed:
 
-    try
-    {
-        await Task.Delay(10000, ct);
-
-        return Results.Ok("Completed");
-    }
-    catch (OperationCanceledException)
-        when (ct.IsCancellationRequested)
-    {
-        stopwatch.Stop();
-
-        Console.WriteLine(
-            $"Request cancelled after " +
-            $"{stopwatch.ElapsedMilliseconds} ms");
-
-        Console.WriteLine(
-            $"RequestAborted: " +
-            $"{context.RequestAborted.IsCancellationRequested}");
-
-        return Results.Empty;
-    }
-});
+```text
+bin/Debug/net10.0/bin/Debug/net10.0/...
 ```
 
-### 9.2. Gửi request bằng curl
+MSBuild gặp lỗi khi copy files
+với đường dẫn lồng nhau quá dài.
+
+## 10.2. MSB3552
+
+Observed:
+
+```text
+Resource file "**/*.resx" cannot be found.
+```
+
+Ki\*\*\*tra cho thấy:
+
+```json
+{
+  "Item*** {
+    "EmbeddedResource": []
+  ***
+```
+
+## 10.3. Workaround
+
+Comma\*\*\*
 
 ```bash
-curl -v --max-time 2 \
-http://localhost:5000/api/test-request-cancellation
+dotnet build \
+    Foo***llManagement.API/FootballManagem***.API.csproj \
+    -p:EnableDefau***mbeddedResourceItems=false
 ```
 
-`localhost:5000` là địa chỉ ví dụ, cần thay bằng địa chỉ API thực tế.
-
-### 9.3. Kết quả server thực tế
+\*\*\*ified result:
 
 ```text
-Request started
-Request cancelled after 1450 ms
-RequestAborted: True
+Build suc***ded with 6 warnings.
 ```
 
-### 9.4. Giải thích
+Tempor\*\*\* project configuration:
 
-1. Client gửi HTTP request.
-2. Server bắt đầu xử lý.
-3. Client hủy request.
-4. ASP.NET Core phát hiện kết nối bị hủy.
-5. `RequestAborted` nhận tín hiệu cancellation.
-6. `Task.Delay(10000, ct)` phản ứng và kết thúc sớm.
+```xml
+***ableDefaultEmbeddedResourceItems***lse</EnableDefaultEmbeddedResour***tems>
+```
 
-### Tại sao không đúng 2000 ms?
+Workaround này tắt au***atic embedded
+resource discovery***Nguyên nhân gốc chưa được xác đị\*\*\*
 
-`curl --max-time 2` đo tổng thời gian thực hiện request từ phía client.
-
-Trong khi đó, `Stopwatch` trong endpoint chỉ đo thời gian từ khi server bắt đầu xử lý.
-
-Vì vậy, hai khoảng thời gian không nhất thiết bằng nhau.
+Không nên kết luận chắc chắn r\*\*\*
+.NET SDK 10.0.405 có bug.
 
 ---
 
-## 10. CancellationToken Propagation
+\*\*\*11. Technical Debt
 
-FootballManagement sử dụng kiến trúc nhiều tầng:
+Các vấn đề c\*\*\* hoàn thành:
 
-```text
-API
- |
- v
-Application
- |
- v
-Infrastructure
- |
- v
-EF Core
- |
- v
-SQLite
+1. Logging Scope c\*\*\* hiển thị RequestId.
+2. MSBuild \*\*\*t cause chưa xác định.
+3. NU1903***pendency warnings chưa xử lý. 4.***ncellation-aware logging chưa tr\*\*\* khai.
+4. Final source code***ưa được re-inspect***---
+
+# 12. Tổng\*\*\*t Day 10
+
+Những kiến thức quan t\*\*\*g nhất:
+
+1. ILogger<T> là loggin\*\*\*bstraction.
+2. Logging được tích***p với Dependency Injection.
+   ***Class***brary có thể cần logging package***ference.
+3. Logging Levels giúp \*\*\*n loại sự kiện.
+4. Structured Lo\*\*\*ng sử dụng named properties.
+5. ***lication logs giúp theo dõi busi***s\*\*\*erations.
+6. EF Core có thể\*\*\*i SQL execution logs.
+7. Excepti***andlerMiddleware*** thể tự động\*\*\*i exception.
+8. Tránh\*\*\*plicate exception logging.
+9. L***ing Scope hỗ***ợ request correlation.
+10. Loggi***và Exception Handling có trách***iệm khác nhau.
+11. MS***ld errors không nhất thiết xuấ***hát từ C# code.
+
+## Kết quả
+
+Day\*\*\*:
+
+COMPLETED - Core Logging Fund\*\*\*ntals.
+
+Logging Scope:
+
+PENDING.\*\*\*# Đề xuất Day 11
+
+REST API Desig\*\*\*à Resource Modeling.
+
+Hands-on d\*\*\*iến:
+
+```http
+GET /api***ayers/{id}
 ```
 
-ASP.NET Core cung cấp CancellationToken tại API.
-
-Tuy nhiên, các tầng bên dưới không tự động nhận được token.
-
-Chúng ta phải truyền token qua từng tầng.
-
-Đây gọi là **CancellationToken Propagation**.
-
-### Nguyên tắc
-
-> Một operation muốn hỗ trợ request cancellation phải nhận được cancellation token và truyền nó đến các thao tác bên dưới có hỗ trợ cancellation.
-
----
-
-## 11. Áp dụng vào FootballManagement
-
-### 11.1. IPlayerRepository
-
-```csharp
-public interface IPlayerRepository
-{
-    Task<List<Player>> GetAllAsync(
-        CancellationToken cancellationToken = default);
-}
-```
-
-### 11.2. PlayerRepository
-
-```csharp
-public async Task<List<Player>> GetAllAsync(
-    CancellationToken cancellationToken = default)
-{
-    return await _context.Players
-        .AsNoTracking()
-        .ToListAsync(cancellationToken);
-}
-```
-
-Điểm quan trọng:
-
-```csharp
-.ToListAsync(cancellationToken)
-```
-
-EF Core nhận cancellation token và có thể chuyển yêu cầu hủy xuống database provider.
-
-Tuy nhiên, không phải mọi database provider đều hỗ trợ cancellation giống nhau.
-
-### 11.3. InMemoryPlayerRepository
-
-```csharp
-public Task<List<Player>> GetAllAsync(
-    CancellationToken cancellationToken = default)
-{
-    var players = new List<Player>
-    {
-        // Existing sample data
-    };
-
-    return Task.FromResult(players);
-}
-```
-
-`Task.FromResult()` tạo một Task đã hoàn thành.
-
-Nó không thực hiện asynchronous I/O.
-
-Implementation hiện tại không chủ động kiểm tra CancellationToken.
-
-### 11.4. IPlayerService
-
-```csharp
-public interface IPlayerService
-{
-    Task<List<Player>> GetPlayersAsync(
-        CancellationToken cancellationToken = default);
-}
-```
-
-### 11.5. PlayerService
-
-```csharp
-public async Task<List<Player>> GetPlayersAsync(
-    CancellationToken cancellationToken = default)
-{
-    return await _repository.GetAllAsync(
-        cancellationToken);
-}
-```
-
-PlayerService nhận token và chuyển tiếp xuống Repository.
-
-Nếu quên truyền token:
-
-```csharp
-return await _repository.GetAllAsync();
-```
-
-Code vẫn compile, nhưng Repository không nhận được request cancellation token.
-
-### 11.6. Minimal API
-
-```csharp
-app.MapGet("/api/players",
-    async (
-        IPlayerService playerService,
-        CancellationToken cancellationToken) =>
-{
-    var players = await playerService
-        .GetPlayersAsync(cancellationToken);
-
-    return Results.Ok(players);
-});
-```
-
-ASP.NET Core cung cấp request token.
-
-API truyền token xuống Application.
-
-Application truyền token xuống Infrastructure.
-
-Infrastructure truyền token vào EF Core.
-
----
-
-## 12. Optional Parameters
-
-Cú pháp:
-
-```csharp
-CancellationToken cancellationToken = default
-```
-
-cho phép người gọi không truyền tham số.
-
-Ví dụ:
-
-```csharp
-await repository.GetAllAsync();
-```
-
-Hoặc:
-
-```csharp
-await repository.GetAllAsync(cancellationToken);
-```
-
-### Ưu điểm
-
-- Tương thích với các lời gọi cũ.
-- Dễ triển khai từng bước.
-- Cho phép operation hỗ trợ cancellation khi cần.
-
-### Nhược điểm
-
-- Có thể vô tình quên truyền token.
-- Cancellation không được đảm bảo xuyên suốt.
-
-Trong hệ thống production, cần cân nhắc sử dụng tham số bắt buộc để giảm nguy cơ bỏ sót cancellation propagation.
-
----
-
-## 13. Lỗi CS0535
-
-Trong quá trình refactor, đã gặp lỗi:
-
-```text
-error CS0535
-
-'InMemoryPlayerRepository' does not implement
-interface member
-'IPlayerRepository.GetAllAsync(CancellationToken)'
-```
-
-### Nguyên nhân
-
-Interface thay đổi từ:
-
-```csharp
-Task<List<Player>> GetAllAsync();
-```
-
-Thành:
-
-```csharp
-Task<List<Player>> GetAllAsync(
-    CancellationToken cancellationToken = default);
-```
-
-Nhưng implementation vẫn sử dụng method cũ.
-
-Trong C#, hai method có chữ ký khác nhau.
-
-**Optional parameter không thay đổi yêu cầu implementation phải khớp interface.**
-
-Sau khi cập nhật InMemoryPlayerRepository, lỗi CS0535 được giải quyết.
-
----
-
-## 14. CancellationToken và EF Core
-
-EF Core hỗ trợ CancellationToken trong nhiều asynchronous database operations.
-
-Ví dụ:
-
-```csharp
-await context.Players
-    .AsNoTracking()
-    .ToListAsync(cancellationToken);
-```
-
-Hoặc:
-
-```csharp
-await context.SaveChangesAsync(cancellationToken);
-```
-
-Tuy nhiên, CancellationToken không đảm bảo database query luôn bị dừng ngay lập tức.
-
-Khả năng cancellation phụ thuộc vào:
-
-- Database provider.
-- Database driver.
-- Loại operation.
-- Thời điểm nhận cancellation.
-
-Đặc biệt, SQLite có những hạn chế liên quan đến asynchronous I/O.
-
-**Trong Day 9, chúng ta chưa thực nghiệm cancellation của một SQLite query thực tế.**
-
----
-
-## 15. Async vs CancellationToken
-
-Hai khái niệm giải quyết hai vấn đề khác nhau.
-
-| Tiêu chí | Async/Await                                 | CancellationToken                           |
-| -------- | ------------------------------------------- | ------------------------------------------- |
-| Mục tiêu | Tránh block thread khi chờ asynchronous I/O | Cho phép operation phản ứng với yêu cầu hủy |
-| Cơ chế   | Bất đồng bộ                                 | Cooperative Cancellation                    |
-| Lợi ích  | Cải thiện khả năng mở rộng                  | Tránh công việc không cần thiết             |
-| Ví dụ    | `await Task.Delay(10000)`                   | `await Task.Delay(10000, ct)`               |
-
-### Kết luận
-
-**Async giúp sử dụng thread hiệu quả hơn.**
-
-**CancellationToken giúp tránh tiếp tục những công việc không còn cần thiết.**
-
-Hai cơ chế bổ sung cho nhau.
-
----
-
-## 16. Những sai lầm thường gặp
-
-### Sai lầm 1: Nghĩ Cancel() tự động dừng Task
-
-Không chính xác.
-
-Operation phải hỗ trợ cancellation.
-
-### Sai lầm 2: Nhận token nhưng không truyền tiếp
-
-```csharp
-public async Task<List<Player>> GetPlayersAsync(
-    CancellationToken ct)
-{
-    return await _repository.GetAllAsync();
-}
-```
-
-Token bị mất tại Service.
-
-### Sai lầm 3: Nghĩ async luôn tạo thread mới
-
-Không chính xác.
-
-Task không đồng nghĩa với thread.
-
-### Sai lầm 4: Nghĩ cancellation luôn xảy ra ngay lập tức
-
-Không chính xác.
-
-Cancellation là cooperative.
-
-### Sai lầm 5: Xem mọi OperationCanceledException là HTTP 500
-
-Không phải mọi cancellation đều là lỗi server.
-
-Cần phân biệt:
-
-- Client cancellation.
-- Application timeout.
-- Unexpected server failure.
-
-### Sai lầm 6: Nghĩ EF Core luôn hủy được database query
-
-Không chính xác.
-
-Khả năng cancellation phụ thuộc database provider.
-
----
-
-## 17. Kết quả Day 9
-
-### Đã xác nhận
-
-- [x] Hiểu CancellationToken.
-- [x] Hiểu CancellationTokenSource.
-- [x] Hiểu Cooperative Cancellation.
-- [x] Thực nghiệm CancelAfter().
-- [x] Quan sát cancellation sau 2004 ms.
-- [x] Quan sát Task.Delay không nhận token chạy khoảng 10 giây.
-- [x] Thực nghiệm HttpContext.RequestAborted.
-- [x] Quan sát request cancellation sau 1450 ms.
-- [x] Refactor Repository và Service.
-- [x] Truyền CancellationToken qua các tầng.
-- [x] Cập nhật Minimal API.
-- [x] Build thành công.
-- [x] GET /api/players trả HTTP 200.
-- [x] Build và API regression test sau cleanup thành công.
-
-### Không thay đổi
-
-- Database schema.
-- EF Core migrations.
-- HTTP endpoint URL.
-- Successful response contract.
-
----
-
-## 18. Kiến thức cần ghi nhớ
-
-1. CancellationToken là tín hiệu yêu cầu hủy.
-2. CancellationTokenSource phát tín hiệu cancellation.
-3. Cancel() không cưỡng chế dừng Task.
-4. Cancellation là cooperative.
-5. Task.Delay phải nhận token để phản ứng.
-6. ASP.NET Core cung cấp RequestAborted.
-7. Minimal API tự động bind CancellationToken.
-8. Token phải được truyền qua từng tầng.
-9. EF Core hỗ trợ cancellation nhưng phụ thuộc provider.
-10. Optional parameter không thay đổi interface signature.
-11. Async và cancellation giải quyết hai vấn đề khác nhau.
-12. Không phải mọi cancellation đều là lỗi HTTP 500.
-
----
-
-## 19. Các vấn đề cần theo dõi
-
-- Chưa kiểm chứng cancellation trên SQLite query thực tế.
-- Chưa xác minh cancellation-specific logging.
-- Chưa xác minh Git commit/push của Day 9.
-- Cần xử lý NU1903 dependency warnings.
-- Cần tiếp tục kiểm tra exception handling trong production.
-
----
-
-## 20. Chuẩn bị Day 10
-
-**Chủ đề:** Logging & Observability Fundamentals
-
-### Nội dung dự kiến
-
-- `ILogger<T>`
-- Logging Levels
-- Structured Logging
-- Logging Scopes
-- Correlation ID
-- TraceIdentifier
-- Logs vs Metrics vs Traces
-- Exception Logging
-- Cancellation-aware Logging
-- Sensitive Data Protection
-
-### Mục tiêu
-
-Hiểu cách quan sát hành vi của một backend application trong môi trường thực tế, đặc biệt khi xảy ra lỗi, request cancellation hoặc performance issues.
+Mục tiêu:
+
+- Hiể\*\*\*esource-oriented API.
+- Hiểu rou\*\*\*parameters.
+- Phân biệt HTTP 200\*\*\* 404.
+- Mở rộng API từng\*\*\*ớc.
+- Giữ nguyên GET /api/player\*\*\*
 
 ---

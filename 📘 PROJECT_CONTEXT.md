@@ -2224,3 +2224,500 @@ Do not claim logging behavior is verified
 until runtime evidence is available.
 
 ---
+
+---
+
+## 19. Day 10: Logging & Observability Fundamentals
+
+Status: COMPLETED (Core Logging Fundamentals)
+
+Completion date: 2026-12-31
+
+### 19.1. Learning Objectives
+
+Day 10 focused on introducing application logging
+to FootballManagement using built-in .NET logging
+abstractions.
+
+Topics studied:
+
+- Logging fundamentals
+- ILogger<T>
+- Dependency Injection for logging
+- Logging categories
+- Logging levels
+- Structured Logging
+- Logging configuration
+- Exception Logging
+- Global Exception Handler logging behavior
+- Logging Scope fundamentals
+- Correlation ID fundamentals
+- HttpContext.TraceIdentifier
+- MSBuild troubleshooting
+
+The core logging objectives were completed.
+
+Logging Scope and Correlation ID implementation
+remain partially verified.
+
+### 19.2. ILogger<T>
+
+ASP.NET Core provides built-in logging services.
+
+WebApplication.CreateBuilder(args) configures
+logging services by default.
+
+Example:
+
+    ILogger<PlayerService>
+
+The generic parameter T identifies the logging
+category, normally using the fully qualified
+name of the class.
+
+Example category:
+
+    FootballManagement.Application.Services.PlayerService
+
+ILogger<T> can be injected through constructor
+injection.
+
+The user learned that:
+
+1. Dependency Injection registration determines
+   whether a service can be resolved at runtime.
+
+2. Package and assembly references determine
+   whether types are available at compile time.
+
+3. Using directives allow referencing types
+   without fully qualified names.
+
+These concepts are related but distinct.
+
+### 19.3. Logging Package
+
+PlayerService belongs to:
+
+    FootballManagement.Application
+
+The Application project initially could not
+resolve ILogger<T>.
+
+Observed compiler issue:
+
+    The type or namespace name 'Extensions'
+    does not exist in the namespace 'Microsoft'
+
+The user installed:
+
+    Microsoft.Extensions.Logging.Abstractions
+
+The user confirmed the issue was resolved.
+
+This package provides logging abstractions
+without requiring a specific logging provider
+inside the Application layer.
+
+### 19.4. PlayerService Logging
+
+ILogger<PlayerService> was introduced into
+PlayerService through constructor injection.
+
+Implementation pattern:
+
+```csharp
+private readonly ILogger<PlayerService> _logger;
+
+public PlayerService(
+    IPlayerRepository repository,
+    ILogger<PlayerService> logger)
+{
+    _repository = repository;
+    _logger = logger;
+}
+```
+
+Structured logs were added around the existing
+asynchronous repository operation.
+
+Implementation pattern:
+
+```csharp
+public async Task<List<Player>> GetPlayersAsync(
+    CancellationToken cancellationToken = default)
+{
+    _logger.LogInformation(
+        "Starting to retrieve players");
+
+    var players = await _repository.GetAllAsync(
+        cancellationToken);
+
+    _logger.LogInformation(
+        "Successfully retrieved {PlayerCount} players",
+        players.Count);
+
+    return players;
+}
+```
+
+The existing asynchronous flow and
+CancellationToken propagation were preserved.
+
+The final source code after cleanup was not
+independently re-inspected.
+
+### 19.5. Logging Levels
+
+The following levels were studied:
+
+| Level       | Purpose                              |
+| ----------- | ------------------------------------ |
+| Trace       | Very detailed diagnostic information |
+| Debug       | Debugging information                |
+| Information | Normal application operations        |
+| Warning     | Unexpected but non-fatal situations  |
+| Error       | Failed operations                    |
+| Critical    | Severe failures                      |
+
+The user correctly understood that expected
+request cancellation should not automatically
+be logged as an Error.
+
+### 19.6. Structured Logging
+
+The difference between string interpolation
+and structured logging was studied.
+
+String interpolation:
+
+```csharp
+_logger.LogInformation(
+    $"Retrieved {count} players");
+```
+
+Structured logging:
+
+```csharp
+_logger.LogInformation(
+    "Retrieved {PlayerCount} players",
+    count);
+```
+
+Structured logging preserves named properties
+when supported by the logging provider.
+
+This improves log querying, filtering,
+and analysis.
+
+### 19.7. Verified Runtime Logging
+
+The user provided actual console output:
+
+    info: FootballManagement.Application.Services.PlayerService[0]
+          Starting to retrieve players
+
+    info: Microsoft.EntityFrameworkCore.Database.Command[20101]
+          Executed DbCommand (4ms)
+
+    SELECT "p"."Id", "p"."Name", "p"."Position"
+    FROM "Players" AS "p"
+
+    info: FootballManagement.Application.Services.PlayerService[0]
+          Successfully retrieved 1 players
+
+Verified conclusions:
+
+- ILogger<PlayerService> was operational.
+- Application logs appeared in console output.
+- EF Core command logging was operational.
+- SQLite returned one player.
+- Structured logging was implemented.
+- The existing Player retrieval flow executed successfully.
+
+### 19.8. Exception Logging Experiment
+
+A temporary endpoint was introduced:
+
+    GET /api/test-error
+
+The endpoint deliberately threw:
+
+```csharp
+throw new InvalidOperationException(
+    "Simulated database failure");
+```
+
+The existing Global Exception Handler returned:
+
+    HTTP 500 Internal Server Error
+
+Response:
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+  "title": "Internal Server Error",
+  "status": 500,
+  "detail": "An unexpected error occurred"
+}
+```
+
+The console automatically recorded:
+
+    fail: Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware[1]
+
+    An unhandled exception has occurred
+    while executing the request.
+
+    System.InvalidOperationException:
+    Simulated database failure
+
+Verified conclusions:
+
+1. ExceptionHandlerMiddleware logged the exception.
+2. Exception type and stack trace were available.
+3. The HTTP response did not expose internal details.
+4. Explicit LogError() in PlayerService was unnecessary
+   for this particular unhandled exception.
+5. Logging the same exception at multiple layers
+   can produce duplicate error logs.
+
+### 19.9. Logging Scope and Correlation ID
+
+The following concepts were introduced:
+
+- ILogger.BeginScope()
+- HttpContext.TraceIdentifier
+- Request correlation
+- Logging context propagation
+- Console Logger scope configuration
+
+A logging middleware was introduced
+to associate RequestId with HTTP requests.
+
+Implementation pattern:
+
+```csharp
+app.Use(async (context, next) =>
+{
+    var logger = context.RequestServices
+        .GetRequiredService<ILogger<Program>>();
+
+    using (logger.BeginScope(
+        new Dictionary<string, object>
+        {
+            ["RequestId"] = context.TraceIdentifier
+        }))
+    {
+        await next(context);
+    }
+});
+```
+
+The user correctly identified that separate
+HTTP requests normally have separate
+TraceIdentifier values.
+
+However, RequestId did not appear in
+the observed console logs.
+
+Several configuration changes were attempted,
+but successful scope output was not verified.
+
+Status:
+
+    NOT COMPLETED
+
+The logging scope experiment was stopped
+to avoid exceeding the learning time budget.
+
+Logging Scope and Correlation ID may be
+revisited in a future lesson.
+
+### 19.10. MSBuild Troubleshooting
+
+During Day 10, the API project encountered
+build errors unrelated to application logging.
+
+Environment:
+
+- macOS 15.4
+- Apple Silicon ARM64
+- .NET SDK 10.0.405
+- MSBuild 18.9.25
+- SDK managed through dotnetup
+
+First observed error:
+
+    MSB3021
+
+The build output contained recursively nested
+directories such as:
+
+    bin/Debug/net10.0/bin/Debug/net10.0/...
+
+After cleaning build artifacts, another error
+was observed:
+
+    MSB3552
+
+    Resource file "**/*.resx" cannot be found.
+
+The API project file was inspected.
+
+No custom wildcard configuration was found.
+
+MSBuild evaluation returned:
+
+    EmbeddedResource: []
+
+The Content item list contained:
+
+- appsettings.json
+- appsettings.Development.json
+
+No Directory.Build.props or
+Directory.Build.targets files were found
+inside the repository.
+
+### 19.11. Temporary MSBuild Workaround
+
+The following command was tested:
+
+```bash
+dotnet build \
+    FootballManagement.API/FootballManagement.API.csproj \
+    -p:EnableDefaultEmbeddedResourceItems=false
+```
+
+Verified result:
+
+    Build succeeded with 6 warnings.
+
+The workaround disables automatic discovery
+of embedded resource files.
+
+The following property was recommended
+for FootballManagement.API.csproj:
+
+```xml
+<EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+```
+
+The root cause of MSB3552 remains unconfirmed.
+
+The workaround should be reviewed if the
+project introduces .resx resources.
+
+A normal build after the permanent project-file
+change was not independently confirmed.
+
+### 19.12. Security Warnings
+
+The following NU1903 warnings remain:
+
+- Microsoft.OpenApi 2.0.0
+- SQLitePCLRaw.lib.e_sqlite3 2.1.11
+
+These warnings indicate known high-severity
+dependency vulnerabilities.
+
+Dependency remediation remains pending.
+
+### 19.13. Cleanup
+
+The user confirmed cleanup was completed.
+
+Temporary experimental code was intended
+to be removed after testing.
+
+The exact final source files were not
+independently inspected after cleanup.
+
+Git commit and push status have not been
+confirmed for Day 10.
+
+### 19.14. Key Learning Outcomes
+
+1. ILogger<T> provides typed logging abstractions.
+2. Logging services are configured by default
+   in ASP.NET Core applications.
+3. Class library projects may require additional
+   logging abstraction references.
+4. Structured logging uses named properties.
+5. Information logs describe normal operations.
+6. Error logs describe failures.
+7. ExceptionHandlerMiddleware can automatically
+   record unhandled exceptions.
+8. Duplicate exception logging should be avoided.
+9. Logging and Exception Handling serve
+   different purposes.
+10. Logging Scope can provide contextual
+    information across asynchronous operations.
+11. HttpContext.TraceIdentifier identifies
+    individual HTTP requests.
+12. Logging Scope output remains unverified.
+13. MSBuild configuration issues can occur
+    independently of C# compilation errors.
+14. Build workarounds should not be confused
+    with confirmed root-cause fixes.
+
+---
+
+## 20. Next Session: Day 11
+
+Proposed topic:
+
+REST API Design and Resource Modeling
+
+Learning objectives:
+
+1. Understand REST resource-oriented design.
+2. Review HTTP methods:
+   - GET
+   - POST
+   - PUT
+   - PATCH
+   - DELETE
+3. Understand route parameters.
+4. Understand resource identifiers.
+5. Distinguish collection and single-resource endpoints.
+6. Understand appropriate HTTP status codes.
+7. Discuss API contract design before implementing CRUD.
+
+Proposed hands-on:
+
+Introduce:
+
+    GET /api/players/{id}
+
+Before implementation:
+
+1. Inspect current source code.
+2. Discuss repository and service contract changes.
+3. Explain HTTP 200 vs HTTP 404.
+4. Implement incrementally.
+5. Preserve existing GET /api/players behavior.
+6. Verify actual API responses.
+
+Important:
+
+Keep the lesson within approximately 45 minutes.
+
+Focus on one primary concept and one hands-on exercise.
+
+If troubleshooting exceeds approximately
+10 minutes, record the issue and separate
+it from the main learning session unless
+it completely blocks progress.
+
+Pending technical debt:
+
+- Logging Scope and Correlation ID verification
+- MSBuild root-cause investigation
+- NU1903 dependency remediation
+- Cancellation-aware exception logging
+- Git commit and push verification
+
+---
