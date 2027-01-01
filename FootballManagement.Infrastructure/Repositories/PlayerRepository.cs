@@ -17,4 +17,9 @@ public class PlayerRepository : IPlayerRepository
   {
     return await _context.Players.AsNoTracking().ToListAsync(cancellationToken);
   }
+
+  public async Task<Player?> GetByIdAsync(int id, CancellationToken cancellationToken = default)
+  {
+    return await _context.Players.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
+  }
 }

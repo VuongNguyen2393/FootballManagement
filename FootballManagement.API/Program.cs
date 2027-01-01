@@ -58,5 +58,15 @@ app.MapGet("/api/players", async (IPlayerService playerService, CancellationToke
     return Results.Ok(players);
 });
 
+app.MapGet("api/players/{id:int}", async (int id, IPlayerService playerService, CancellationToken cancellationToken) =>
+{
+    var player = await playerService.GetPlayerByIdAsync(id, cancellationToken);
+    if (player is null)
+    {
+        return Results.NotFound();
+    }
+    return Results.Ok(player);
+});
+
 app.Run();
 

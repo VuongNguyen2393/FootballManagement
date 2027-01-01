@@ -1,599 +1,518 @@
-# Day 10 - Logging & Observability Fundamentals
+# Day 11 — REST API Design and Resource Modeling
 
-**Ngày học:** 31/12/2026
+**Date:** 2027-01-01  
+**Project:** FootballManagement  
+**Status:** Completed
 
-**Dự án:** FootballManagement
+## 1. Learning Objectives
 
-**Trạng thái:** COMPLETED (Core Logging Fundamentals)
+Sau buổi học, cần hiểu và thực hành được:
 
----
+- REST API là gì và cách thiết kế endpoint theo Resource.
+- Phân biệt Collection Resource và Single Resource.
+- Hiểu vai trò của HTTP Methods và HTTP Status Codes.
+- Thiết kế API Endpoint theo RESTful conventions.
+- Phân biệt trách nhiệm giữa API, Service và Repository.
+- Hiểu Route Constraint và Model Binding trong ASP.NET Core Minimal API.
+- Xử lý trường hợp Resource không tồn tại.
+- Truyền `CancellationToken` xuyên suốt các layer.
 
-# 1. Mục tiêu bài học
+## 2. REST API Fundamentals
 
-Sau Day 10, cần hiểu:
+### 2.1. Resource-oriented design
 
-1. Logging là gì và tại sao cần Logging.
-2. ILogger<T> hoạt động như thế nào.
-3. Logging Levels.
-4. Structured Logging.
-5. Logging và Exception Handling khác nhau thế nào.
-6. Global Exception Handler ghi log ra sao.
-7. Logging Scope và Correlation ID là gì.
+REST API tập trung vào Resource (tài nguyên), thay vì mô tả hành động trong URL.
 
----
+Ví dụ với Player:
 
-# 2. Logging là gì?
+| Endpoint                | Ý nghĩa                     |
+| ----------------------- | --------------------------- |
+| `GET /api/players`      | Lấy danh sách cầu thủ       |
+| `GET /api/players/1`    | Lấy cầu thủ có ID = 1       |
+| `POST /api/players`     | Tạo cầu thủ mới             |
+| `PUT /api/players/1`    | Thay thế thông tin cầu thủ  |
+| `PATCH /api/players/1`  | Cập nhật một phần thông tin |
+| `DELETE /api/players/1` | Xóa cầu thủ                 |
 
-Logging là quá trình ghi lại các sự kiện
-xảy ra trong quá trình ứng dụng hoạt động.
+**Không nên thiết kế theo kiểu action-oriented:**
 
-Ví dụ:
+```http
+GET /api/getPlayerById/1
+GET /api/deletePlayer/1
+```
+
+Thay vào đó, sử dụng Resource kết hợp HTTP Method để thể hiện mục đích của request.
+
+### 2.2. Collection Resource vs Single Resource
+
+Hai endpoint:
+
+```http
+GET /api/players
+GET /api/players/1
+```
+
+Có ý nghĩa khác nhau:
+
+- `/api/players`: Trả về một collection. Nếu chưa có dữ liệu, thông thường vẫn trả `200 OK` với collection rỗng `[]`.
+- `/api/players/1`: Trả về một resource cụ thể. Nếu không tìm thấy, trả `404 Not Found`.
+
+Đây là sự khác biệt quan trọng khi thiết kế API.
+
+### 2.3. HTTP Methods
+
+| Method | Purpose        | Ý nghĩa                    |
+| ------ | -------------- | -------------------------- |
+| GET    | Read           | Lấy dữ liệu                |
+| POST   | Create         | Tạo resource               |
+| PUT    | Replace        | Thay thế toàn bộ resource  |
+| PATCH  | Partial Update | Cập nhật một phần resource |
+| DELETE | Delete         | Xóa resource               |
+
+Cần nhớ:
+
+- GET nên được sử dụng cho thao tác đọc dữ liệu.
+- POST thường dùng để tạo resource.
+- PUT thể hiện việc thay thế toàn bộ representation của resource.
+- PATCH chỉ cập nhật những trường được yêu cầu.
+- DELETE dùng để xóa resource.
+
+## 3. HTTP Status Codes
+
+Các HTTP Status Codes cần nhớ:
+
+| Status                    | Ý nghĩa                            | Trường hợp sử dụng                  |
+| ------------------------- | ---------------------------------- | ----------------------------------- |
+| 200 OK                    | Thành công                         | GET trả về dữ liệu                  |
+| 201 Created               | Đã tạo thành công                  | POST tạo resource                   |
+| 204 No Content            | Thành công, không có response body | DELETE hoặc thao tác không cần body |
+| 400 Bad Request           | Request không hợp lệ               | Dữ liệu đầu vào không hợp lệ        |
+| 401 Unauthorized          | Chưa xác thực                      | Thiếu hoặc sai thông tin xác thực   |
+| 403 Forbidden             | Không có quyền                     | Đã xác thực nhưng không được phép   |
+| 404 Not Found             | Không tìm thấy                     | Resource không tồn tại              |
+| 500 Internal Server Error | Lỗi server                         | Exception không được xử lý          |
+
+**Phân biệt 400 và 404:**
+
+- `400`: Request không hợp lệ hoặc không thể binding thành công.
+- `404`: Không tìm thấy resource được yêu cầu.
+
+## 4. Layered Architecture: API → Service → Repository
+
+Một API không nên xử lý toàn bộ logic trong Endpoint.
+
+Luồng xử lý:
 
 ```text
-Starting to retrieve players
-
-Successfully retrieved 1 players
+HTTP Request
+     |
+     v
+API Endpoint
+     |
+     v
+Service Layer
+     |
+     v
+Repository Layer
+     |
+     v
+Database
 ```
 
-Logging giúp developer:
+Trách nhiệm của từng layer:
 
-- Theo dõi hoạt động ứng dụng.
-- Điều tra lỗi production.
-- Xác định vị trí phát sinh exception.
-- Quan sát database operations.
-- Phân tích những tình huống bất thường.
+### API Layer
 
-Logging không tự động sửa lỗi.
+- Nhận HTTP Request.
+- Binding và kiểm tra dữ liệu đầu vào ở mức phù hợp.
+- Gọi Service.
+- Chuyển kết quả thành HTTP Response.
+- Quyết định Status Code.
 
-Logging cung cấp thông tin để developer
-hiểu và điều tra vấn đề.
+API Layer hiểu về HTTP.
 
----
+### Service Layer
 
-# 3. ILogger<T>
+- Xử lý business logic.
+- Điều phối các thao tác nghiệp vụ.
+- Gọi Repository để lấy hoặc lưu dữ liệu.
+- Không nên phụ thuộc vào HTTP Status Code hoặc ASP.NET Core `IResult`.
 
-ILogger<T> là logging abstraction của .NET.
+Service Layer hiểu về nghiệp vụ.
 
-Ví dụ:
+### Repository Layer
+
+- Làm việc trực tiếp với Database.
+- Thực hiện truy vấn dữ liệu.
+- Trả về Entity hoặc `null` khi không tìm thấy.
+- Không nên quyết định HTTP Status Code.
+
+Repository Layer hiểu về Data Access.
+
+**Nguyên tắc quan trọng:**
+
+Repository không nên trả về `NotFound()` hoặc `Results.Ok()` vì đây là trách nhiệm của API Layer.
+
+## 5. Implement GET Player By ID
+
+### 5.1. Repository Interface
+
+Thêm method:
 
 ```csharp
-ILogger<PlayerService>
+Task<Player?> GetByIdAsync(
+    int id,
+    CancellationToken cancellationToken = default);
 ```
 
-Trong đó:
+Ý nghĩa:
 
-- ILogger là interface.
-- T là generic type.
-- PlayerService xác định logging category.
+- `Task`: Thao tác bất đồng bộ.
+- `Player?`: Có thể trả về Player hoặc null.
+- `int id`: ID của Player cần tìm.
+- `CancellationToken`: Cho phép hủy thao tác.
 
-Logging category thường là tên đầy đủ
-của class bao gồm namespace.
-
-Ví dụ:
-
-```text
-FootballManagement.Application.Services.PlayerService
-```
-
-## 3.1. Constructor Injection
+### 5.2. Repository Implementation
 
 ```csharp
-private readonly ILogger<PlayerService> _logger;
-
-public PlayerService(
-    IPlayerRepository repository,
-    ILogger<PlayerService> logger)
+public async Task<Player?> GetByIdAsync(
+    int id,
+    CancellationToken cancellationToken = default)
 {
-    _repository = repository;
-    _logger = logger;
+    return await _context.Players
+        .AsNoTracking()
+        .FirstOrDefaultAsync(
+            p => p.Id == id,
+            cancellationToken);
 }
 ```
 
-ASP.NET Core có thể inject ILogger<T>
-thông qua Dependency Injection.
+Những kiến thức cần nhớ:
 
-Logging services được đăng ký mặc định
-khi sử dụng:
+**AsNoTracking()**
 
-```csharp
-var builder = WebApplication.CreateBuilder(args);
-```
+- Phù hợp với truy vấn chỉ đọc.
+- EF Core không cần theo dõi Entity trong Change Tracker.
+- Giúp giảm overhead khi chỉ lấy dữ liệu.
 
-Không cần đăng ký thủ công ILogger<T>
-trong Program.cs đối với cấu hình mặc định.
+**FirstOrDefaultAsync()**
 
----
+- Trả về phần tử đầu tiên thỏa mãn điều kiện.
+- Nếu không có phần tử phù hợp, trả về `null`.
+- Phù hợp với trường hợp tìm Player theo ID.
 
-# 4. Logging Abstractions Package
+Vì ID là Primary Key nên dữ liệu chỉ có tối đa một kết quả.
 
-Trong FootballManagement:
-
-```text
-FootballManagement.API
-FootballManagement.Application
-```
-
-là hai C# projects riêng biệt.
-
-Application project ban đầu không nhận diện:
+### 5.3. Service Interface
 
 ```csharp
-ILogger<PlayerService>
+Task<Player?> GetPlayerByIdAsync(
+    int id,
+    CancellationToken cancellationToken = default);
 ```
 
-Observed error:
-
-```text
-The type or namespace name 'Extensions'
-does not exist in the namespace 'Microsoft'
-```
-
-Nguyên nhân phù hợp với kết quả kiểm tra:
-
-Application project thiếu logging assembly reference.
-
-Giải pháp:
-
-```bash
-dotnet add \
-    FootballManagement.Application/FootballManagement.Application.csproj \
-    package Microsoft.Extensions.Logging.Abstractions
-```
-
-Sau đó import:
+### 5.4. Service Implementation
 
 ```csharp
-using Microsoft.Extensions.Logging;
-```
-
-Người học đã xác nhận lỗi được giải quyết.
-
-## Kiến thức quan trọng
-
-Cần phân biệt ba khái niệm:
-
-### Dependency Injection Registration
-
-Quyết định service có thể được resolve
-tại runtime hay không.
-
-### Assembly / Package Reference
-
-Quyết định compiler có thể nhận diện
-một type hay không.
-
-### Using Directive
-
-Cho phép sử dụng type mà không cần
-ghi đầy đủ namespace.
-
----
-
-# 5. Logging Levels
-
-.NET cung cấp các logging levels:
-
-| Level       | Ý nghĩa                    |
-| ----------- | -------------------------- |
-| Trace       | Thông tin cực kỳ chi tiết  |
-| Debug       | Thông tin hỗ trợ debugging |
-| Information | Hoạt động bình thường      |
-| Warning     | Tình huống bất thường      |
-| Error       | Operation thất bại         |
-| Critical    | Lỗi nghiêm trọng           |
-
-Ví dụ:
-
-```csharp
-_logger.LogInformation(
-    "Starting to retrieve players");
-```
-
-```csharp
-_logger.LogWarning(
-    "Player retrieval was cancelled");
-```
-
-```csharp
-_logger.LogError(
-    "Failed to retrieve players");
-```
-
-Lưu ý:
-
-Không phải mọi exception đều nên
-được ghi ở Error level.
-
-Ví dụ:
-
-Client chủ động hủy request có thể là
-hành vi bình thường.
-
-Logging level phải phù hợp với ngữ cảnh.
-
----
-
-# 6. Structured Logging
-
-Structured Logging sử dụng message templates
-và named properties.
-
-## 6.1. String Interpolation
-
-```csharp
-_logger.LogInformation(
-    $"Retrieved {count} players");
-```
-
-Ở đây, giá trị count được đưa trực tiếp
-vào chuỗi trước khi logging.
-
-## 6.2. Structured Logging
-
-```csharp
-_logger.LogInformation(
-    "Retrieved {PlayerCount} players",
-    count);
-```
-
-Trong trường hợp này:
-
-```text
-PlayerCount
-```
-
-là tên structured property.
-
-Logging provider có thể lưu property
-này riêng biệt để phục vụ truy vấn.
-
-Ưu điểm:
-
-- Dễ tìm kiếm.
-- Dễ lọc.
-- Dễ phân tích.
-- Hữu ích trong hệ thống observability.
-
-Ví dụ:
-
-```text
-PlayerCount > 100
-```
-
-Khả năng truy vấn phụ thuộc vào
-logging provider và storage backend.
-
----
-
-# 7. Hands-on: PlayerService Logging
-
-Đã bổ sung ILogger<PlayerService>
-thông qua Constructor Injection.
-
-Implementation pattern:
-
-```csharp
-public async Task<List<Player>> GetPlayersAsync(
+public async Task<Player?> GetPlayerByIdAsync(
+    int id,
     CancellationToken cancellationToken = default)
 {
     _logger.LogInformation(
-        "Starting to retrieve players");
+        "Starting to retrieve player with ID {PlayerId}",
+        id);
 
-    var players = await _repository.GetAllAsync(
+    var player = await _repository.GetByIdAsync(
+        id,
         cancellationToken);
 
-    _logger.LogInformation(
-        "Successfully retrieved {PlayerCount} players",
-        players.Count);
+    if (player is null)
+    {
+        _logger.LogWarning(
+            "Player with ID {PlayerId} was not found",
+            id);
 
-    return players;
+        return null;
+    }
+
+    _logger.LogInformation(
+        "Successfully retrieved player with ID {PlayerId}",
+        id);
+
+    return player;
 }
 ```
 
-## Giải thích
+Điểm cần chú ý:
 
-Bước 1:
+- Service nhận kết quả từ Repository.
+- Nếu không tìm thấy, Service trả về `null`.
+- Service không tự chuyển `null` thành HTTP 404.
+- Structured Logging sử dụng placeholder `{PlayerId}` để log có cấu trúc.
 
-Ghi log trước khi truy vấn database.
+### 5.5. API Endpoint
 
-Bước 2:
-
-Gọi Repository bất đồng bộ.
-
-Bước 3:
-
-Truyền CancellationToken xuống Repository.
-
-Bước 4:
-
-Ghi log số lượng players nhận được.
-
-Bước 5:
-
-Trả kết quả về API.
-
-## Runtime Result
-
-Observed:
-
-```text
-info: FootballManagement.Application.Services.PlayerService[0]
-      Starting to retrieve players
-```
-
-```text
-info: FootballManagement.Application.Services.PlayerService[0]
-      Successfully retrieved 1 players
-```
-
-EF Core cũng ghi log:
-
-```text
-Executed DbCommand (4ms)
-
-SELECT "p"."Id", "p"."Name", "p"."Position"
-FROM "Players" AS "p"
-```
-
-Kết luận:
-
-ILogger<PlayerService> đã hoạt động.
-
----
-
-# 8. Exception Logging
-
-Một temporary endpoint được tạo:
+Thêm endpoint trong `Program.cs`:
 
 ```csharp
-app.MapGet("/api/test-error", () =>
+app.MapGet("/api/players/{id:int}", async (
+    int id,
+    IPlayerService playerService,
+    CancellationToken cancellationToken) =>
 {
-    throw new InvalidOperationException(
-        "Simulated database failure");
+    var player = await playerService.GetPlayerByIdAsync(
+        id,
+        cancellationToken);
+
+    if (player is null)
+    {
+        return Results.NotFound();
+    }
+
+    return Results.Ok(player);
 });
 ```
 
-Khi gọi endpoint:
+Endpoint này thực hiện:
+
+1. Nhận ID từ URL.
+2. Gọi Service.
+3. Nếu không tìm thấy Player, trả về `404 Not Found`.
+4. Nếu tìm thấy, trả về `200 OK` cùng dữ liệu Player.
+
+## 6. Route Constraint và Model Binding
+
+Đây là phần quan trọng cần hiểu rõ trong ASP.NET Core Minimal API.
+
+### 6.1. Route Constraint
+
+Trong endpoint:
+
+```csharp
+"/api/players/{id:int}"
+```
+
+`{id:int}` là Route Constraint.
+
+Nó yêu cầu giá trị của `id` trên URL phải phù hợp với kiểu integer để route được match.
+
+Ví dụ:
 
 ```http
-GET /api/test-error
+GET /api/players/1
 ```
 
-API trả về:
+Route match thành công.
 
-```json
+```http
+GET /api/players/abc
+```
+
+Route không match vì `abc` không phải integer.
+
+### 6.2. Nếu bỏ `:int` thì sao?
+
+Giả sử endpoint được viết:
+
+```csharp
+app.MapGet("/api/players/{id}", async (
+    int id,
+    IPlayerService playerService) =>
 {
-  "title": "Internal Server Error",
-  "status": 500,
-  "detail": "An unexpected error occurred"
-}
+    // ...
+});
 ```
 
-Console ghi:
+Khi gửi:
+
+```http
+GET /api/players/abc
+```
+
+Route có thể match, nhưng ASP.NET Core không thể binding chuỗi `"abc"` thành `int`.
+
+Request bị từ chối với `400 Bad Request` trong trường hợp binding này.
+
+Điểm quan trọng:
+
+- Route Constraint kiểm soát việc route có match hay không.
+- Model Binding chuyển dữ liệu từ request sang kiểu dữ liệu mà endpoint yêu cầu.
+- Database chưa được gọi nếu request thất bại ở bước routing hoặc binding.
+
+### 6.3. Phân biệt hai trường hợp
+
+| Request               | Endpoint có `:int` | Kết quả                                      |
+| --------------------- | ------------------ | -------------------------------------------- |
+| `/api/players/1`      | Có                 | Route match, xử lý bình thường               |
+| `/api/players/999999` | Có                 | Route match, DB không tìm thấy → 404         |
+| `/api/players/abc`    | Có                 | Route không match → 404                      |
+| `/api/players/abc`    | Không              | Route match nhưng binding int thất bại → 400 |
+
+**Bài học:** Không phải tất cả HTTP 404 đều có nghĩa là dữ liệu không tồn tại trong Database.
+
+## 7. CancellationToken End-to-End
+
+Trong buổi học, tiếp tục sử dụng CancellationToken xuyên suốt các layer:
 
 ```text
-fail: Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware[1]
-
-An unhandled exception has occurred
-while executing the request.
-
-System.InvalidOperationException:
-Simulated database failure
+HTTP Request
+     |
+     v
+Endpoint
+     |
+     | CancellationToken
+     v
+Service
+     |
+     | CancellationToken
+     v
+Repository
+     |
+     | CancellationToken
+     v
+EF Core
 ```
-
-## Tại sao không cần LogError()?
-
-Trong thử nghiệm này:
-
-ExceptionHandlerMiddleware đã ghi
-nhận unhandled exception.
-
-Nếu PlayerService cũng ghi cùng exception,
-chúng ta có thể tạo duplicate logs.
 
 Ví dụ:
 
 ```csharp
-catch (Exception ex)
-{
-    _logger.LogError(
-        ex,
-        "Failed to retrieve players");
-
-    throw;
-}
+await _context.Players
+    .AsNoTracking()
+    .FirstOrDefaultAsync(
+        p => p.Id == id,
+        cancellationToken);
 ```
 
-Không nhất thiết phải thêm đoạn code
-này nếu middleware đã ghi đầy đủ thông tin.
+Lợi ích:
 
-## Kết luận
+- Cho phép hủy truy vấn khi request bị client hủy.
+- Tránh tiếp tục thực hiện những công việc không còn cần thiết.
+- Giúp sử dụng tài nguyên hiệu quả hơn.
 
-Logging và Exception Handling khác nhau.
+ASP.NET Core Minimal API có thể tự binding `CancellationToken` từ request cancellation.
 
-Logging:
+## 8. Runtime Testing
 
-Ghi nhận sự kiện để điều tra.
+Sau khi implement, thực hiện kiểm tra bằng `curl`.
 
-Exception Handling:
-
-Xử lý exception và chuyển thành
-HTTP response phù hợp.
-
----
-
-# 9. Logging Scope
-
-Logging Scope cho phép bổ sung contextual
-information vào các log entries.
-
-Ví dụ:
-
-```csharp
-using (logger.BeginScope(
-    new Dictionary<string, object>
-    {
-        ["RequestId"] = context.TraceIdentifier
-    }))
-{
-    await next(context);
-}
-```
-
-## HttpContext.TraceIdentifier
-
-ASP.NET Core cung cấp một identifier
-cho mỗi HTTP request.
-
-Ví dụ:
-
-```text
-Request A: 0HMT123:00000001
-
-Request B: 0HMT123:00000002
-```
-
-Các requests khác nhau thông thường
-có TraceIdentifier khác nhau.
-
-Mục đích:
-
-- Phân biệt HTTP requests.
-- Liên kết logs của cùng request.
-- Hỗ trợ troubleshooting.
-
-## Kết quả thực nghiệm
-
-Logging middleware đã được thử nghiệm.
-
-Tuy nhiên, RequestId không xuất hiện
-trong console output.
-
-Việc hiển thị Logging Scope
-chưa được xác minh thành công.
-
-Trạng thái:
-
-NOT COMPLETED.
-
-Nội dung này sẽ được học lại
-khi phù hợp.
-
----
-
-# 10. MSBuild Troubleshooting
-
-Trong quá trình thực hành, API project
-gặp hai lỗi MSBuild.
-
-## 10.1. MSB3021
-
-Observed:
-
-```text
-bin/Debug/net10.0/bin/Debug/net10.0/...
-```
-
-MSBuild gặp lỗi khi copy files
-với đường dẫn lồng nhau quá dài.
-
-## 10.2. MSB3552
-
-Observed:
-
-```text
-Resource file "**/*.resx" cannot be found.
-```
-
-Ki\*\*\*tra cho thấy:
-
-```json
-{
-  "Item*** {
-    "EmbeddedResource": []
-  ***
-```
-
-## 10.3. Workaround
-
-Comma\*\*\*
+### Test 1: Lấy danh sách Player
 
 ```bash
-dotnet build \
-    Foo***llManagement.API/FootballManagem***.API.csproj \
-    -p:EnableDefau***mbeddedResourceItems=false
+curl -i http://localhost:5248/api/players
 ```
 
-\*\*\*ified result:
-
-```text
-Build suc***ded with 6 warnings.
-```
-
-Tempor\*\*\* project configuration:
-
-```xml
-***ableDefaultEmbeddedResourceItems***lse</EnableDefaultEmbeddedResour***tems>
-```
-
-Workaround này tắt au***atic embedded
-resource discovery***Nguyên nhân gốc chưa được xác đị\*\*\*
-
-Không nên kết luận chắc chắn r\*\*\*
-.NET SDK 10.0.405 có bug.
-
----
-
-\*\*\*11. Technical Debt
-
-Các vấn đề c\*\*\* hoàn thành:
-
-1. Logging Scope c\*\*\* hiển thị RequestId.
-2. MSBuild \*\*\*t cause chưa xác định.
-3. NU1903***pendency warnings chưa xử lý. 4.***ncellation-aware logging chưa tr\*\*\* khai.
-4. Final source code***ưa được re-inspect***---
-
-# 12. Tổng\*\*\*t Day 10
-
-Những kiến thức quan t\*\*\*g nhất:
-
-1. ILogger<T> là loggin\*\*\*bstraction.
-2. Logging được tích***p với Dependency Injection.
-   ***Class***brary có thể cần logging package***ference.
-3. Logging Levels giúp \*\*\*n loại sự kiện.
-4. Structured Lo\*\*\*ng sử dụng named properties.
-5. ***lication logs giúp theo dõi busi***s\*\*\*erations.
-6. EF Core có thể\*\*\*i SQL execution logs.
-7. Excepti***andlerMiddleware*** thể tự động\*\*\*i exception.
-8. Tránh\*\*\*plicate exception logging.
-9. L***ing Scope hỗ***ợ request correlation.
-10. Loggi***và Exception Handling có trách***iệm khác nhau.
-11. MS***ld errors không nhất thiết xuấ***hát từ C# code.
-
-## Kết quả
-
-Day\*\*\*:
-
-COMPLETED - Core Logging Fund\*\*\*ntals.
-
-Logging Scope:
-
-PENDING.\*\*\*# Đề xuất Day 11
-
-REST API Desig\*\*\*à Resource Modeling.
-
-Hands-on d\*\*\*iến:
+Expected:
 
 ```http
-GET /api***ayers/{id}
+HTTP/1.1 200 OK
 ```
 
-Mục tiêu:
+Response:
 
-- Hiể\*\*\*esource-oriented API.
-- Hiểu rou\*\*\*parameters.
-- Phân biệt HTTP 200\*\*\* 404.
-- Mở rộng API từng\*\*\*ớc.
-- Giữ nguyên GET /api/player\*\*\*
+```json
+[
+  {
+    "id": 1,
+    "name": "Messi",
+    "position": "Forward"
+  }
+]
+```
+
+### Test 2: Lấy Player tồn tại
+
+```bash
+curl -i http://localhost:5248/api/players/1
+```
+
+Expected:
+
+```http
+HTTP/1.1 200 OK
+```
+
+Response:
+
+```json
+{
+  "id": 1,
+  "name": "Messi",
+  "position": "Forward"
+}
+```
+
+### Test 3: Lấy Player không tồn tại
+
+```bash
+curl -i http://localhost:5248/api/players/999999
+```
+
+Expected:
+
+```http
+HTTP/1.1 404 Not Found
+```
+
+### Test 4: ID không hợp lệ
+
+```bash
+curl -i http://localhost:5248/api/players/abc
+```
+
+Expected:
+
+```http
+HTTP/1.1 404 Not Found
+```
+
+Lý do: Route Constraint `:int` không cho phép route match.
+
+**Kết quả thực tế:** Cả 4 test đều cho kết quả như mong đợi. `dotnet build` cũng thành công.
+
+## 9. Key Takeaways
+
+Những điều quan trọng nhất cần ghi nhớ sau buổi học:
+
+1. REST API nên thiết kế theo Resource, không nên đưa hành động vào URL.
+2. HTTP Method thể hiện mục đích của thao tác.
+3. Collection Resource và Single Resource có cách xử lý khác nhau.
+4. HTTP Status Code phải phản ánh đúng kết quả xử lý request.
+5. API Layer chịu trách nhiệm chuyển kết quả nghiệp vụ thành HTTP Response.
+6. Service Layer không nên phụ thuộc vào HTTP.
+7. Repository chỉ nên tập trung vào Data Access.
+8. `null` là một kết quả hợp lệ khi tìm kiếm Resource không tồn tại.
+9. Route Constraint và Model Binding là hai cơ chế khác nhau.
+10. Request có thể thất bại trước khi đi đến Service hoặc Database.
+11. CancellationToken nên được truyền xuyên suốt các layer.
+12. Build thành công chưa đủ; cần kiểm tra hành vi thực tế bằng HTTP Request.
+
+## 10. Self-Assessment
+
+Sau buổi học, có thể tự trả lời những câu hỏi sau:
+
+- [ ] Vì sao `/api/players/1` tốt hơn `/api/getPlayerById/1`?
+- [ ] Khi nào nên trả về `200 OK` với `[]`, khi nào nên trả về `404`?
+- [ ] PUT và PATCH khác nhau như thế nào?
+- [ ] Tại sao Repository không nên trả về `Results.NotFound()`?
+- [ ] Vì sao Service nên trả về `Player?` thay vì HTTP Status Code?
+- [ ] `AsNoTracking()` có tác dụng gì?
+- [ ] `FirstOrDefaultAsync()` trả về gì khi không tìm thấy dữ liệu?
+- [ ] Route Constraint `:int` có tác dụng gì?
+- [ ] Điều gì xảy ra khi bỏ `:int` và gửi `abc` vào tham số `int id`?
+- [ ] Tại sao cần truyền CancellationToken đến EF Core?
+
+## 11. Remaining Improvements
+
+Những việc chưa xác nhận hoàn thành, cần xem xét trong các buổi tiếp theo:
+
+- [ ] Chuyển các field trong `PlayerService` thành `readonly`.
+- [ ] Xóa `using System.Security;` không sử dụng trong `IPlayerService`.
+- [ ] Chuẩn hóa placeholder logging thành `{PlayerId}`.
+- [ ] Kiểm tra và dọn dẹp `InMemoryPlayerRepository` nếu vẫn giữ lại.
+- [ ] Kiểm tra `git status`, commit và push thay đổi Day 11.
 
 ---
+
+**Day 11 Result:** Completed.
+
+**Next Topic:** Day 12 — Continue REST API implementation, focusing on creating resources with POST and handling request DTOs, validation, and appropriate HTTP responses.

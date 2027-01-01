@@ -2665,59 +2665,462 @@ confirmed for Day 10.
 
 ---
 
-## 20. Next Session: Day 11
+## 20. Day 11: REST API Design and Resource Modeling
 
-Proposed topic:
+**Status: COMPLETED**
 
-REST API Design and Resource Modeling
+**Completion date: 2027-01-01**
 
-Learning objectives:
+### 20.1. Learning Objectives
 
-1. Understand REST resource-oriented design.
-2. Review HTTP methods:
-   - GET
-   - POST
-   - PUT
-   - PATCH
-   - DELETE
-3. Understand route parameters.
-4. Understand resource identifiers.
-5. Distinguish collection and single-resource endpoints.
-6. Understand appropriate HTTP status codes.
-7. Discuss API contract design before implementing CRUD.
+Day 11 focused on REST API design and resource-oriented endpoint implementation in FootballManagement.
 
-Proposed hands-on:
+Topics studied:
 
-Introduce:
+- REST resource-oriented design
+- Collection vs single-resource endpoints
+- HTTP methods:
+  - GET
+  - POST
+  - PUT
+  - PATCH
+  - DELETE
+- Route parameters
+- Route constraints
+- Resource identifiers
+- HTTP status codes
+- API contracts
+- Repository and Service responsibilities
+- HTTP response handling in Minimal APIs
+
+### 20.2. REST Resource Modeling
+
+The following endpoint conventions were studied:
+
+Collection resource:
+
+    GET /api/players
+
+Single resource:
 
     GET /api/players/{id}
 
-Before implementation:
+Examples:
 
-1. Inspect current source code.
-2. Discuss repository and service contract changes.
-3. Explain HTTP 200 vs HTTP 404.
-4. Implement incrementally.
-5. Preserve existing GET /api/players behavior.
-6. Verify actual API responses.
+    GET /api/players/1
+    GET /api/players/2
 
-Important:
+REST endpoints should describe resources rather than actions.
 
-Keep the lesson within approximately 45 minutes.
+Prefer:
 
-Focus on one primary concept and one hands-on exercise.
+    /api/players/1
 
-If troubleshooting exceeds approximately
-10 minutes, record the issue and separate
-it from the main learning session unless
-it completely blocks progress.
+Instead of action-oriented routes such as:
 
-Pending technical debt:
+    /api/getPlayerById/1
 
-- Logging Scope and Correlation ID verification
-- MSBuild root-cause investigation
-- NU1903 dependency remediation
-- Cancellation-aware exception logging
-- Git commit and push verification
+The distinction between collection and single-resource responses was reinforced:
+
+- An existing collection can return HTTP 200 with an empty array.
+- A single resource that does not exist normally returns HTTP 404.
+
+### 20.3. HTTP Methods
+
+The following HTTP methods were reviewed:
+
+| Method | Purpose                     |
+| ------ | --------------------------- |
+| GET    | Retrieve a resource         |
+| POST   | Create a resource           |
+| PUT    | Replace an entire resource  |
+| PATCH  | Partially update a resource |
+| DELETE | Delete a resource           |
+
+PUT vs PATCH:
+
+- PUT represents replacement of the resource.
+- PATCH represents a partial modification.
+
+These methods were studied conceptually. Only GET was implemented during Day 11.
+
+### 20.4. Repository Contract Changes
+
+Before implementation, the user provided and inspected the current source code.
+
+The following contract was added to IPlayerRepository:
+
+```csharp
+Task<Player?> GetByIdAsync(
+    int id,
+    CancellationToken cancellationToken = default);
+```
+
+Important design decisions:
+
+- The repository receives a resource identifier.
+- The return type is nullable because the resource may not exist.
+- CancellationToken is propagated to support cooperative cancellation.
+- The repository does not depend on HTTP status codes.
+
+### 20.5. PlayerRepository Implementation
+
+The EF Core repository implementation:
+
+```csharp
+public async Task<Player?> GetByIdAsync(
+    int id,
+    CancellationToken cancellationToken = default)
+{
+    return await _context.Players
+        .AsNoTracking()
+        .FirstOrDefaultAsync(
+            p => p.Id == id,
+            cancellationToken);
+}
+```
+
+Important details:
+
+- AsNoTracking() is preserved for read-only queries.
+- FirstOrDefaultAsync() retrieves the matching Player or null.
+- CancellationToken is passed to the EF Core query.
+- Id is the Player primary key.
+
+### 20.6. InMemoryPlayerRepository Implementation
+
+The user updated the sample data to use unique identifiers:
+
+| Id  | Name    | Position    |
+| --- | ------- | ----------- |
+| 1   | Messi   | Forward     |
+| 2   | Vuong   | Middlefield |
+| 3   | Ronaldo | Forward     |
+
+The GetByIdAsync implementation uses:
+
+```csharp
+var targetPlayer = players.FirstOrDefault(
+    p => p.Id == id);
+
+return targetPlayer;
+```
+
+The implementation returns null when no matching Player exists.
+
+Important follow-up:
+
+- The current implementation recreates the sample list in both GetAllAsync() and GetByIdAsync().
+- GetByIdAsync() is declared async but does not contain await.
+- Consider extracting a shared sample-data factory.
+- Consider returning Task.FromResult() and checking cancellation explicitly for this synchronous in-memory operation.
+
+These cleanup improvements were discussed but were not confirmed as implemented.
+
+The active application uses PlayerRepository, not InMemoryPlayerRepository.
+
+### 20.7. Service Contract Changes
+
+The following method was added to IPlayerService:
+
+```csharp
+Task<Player?> GetPlayerByIdAsync(
+    int id,
+    CancellationToken cancellationToken = default);
+```
+
+PlayerService delegates the operation to the repository:
+
+```csharp
+var player = await _repository.GetByIdAsync(
+    id,
+    cancellationToken);
+```
+
+When no Player is found:
+
+```csharp
+if (player == null)
+{
+    _logger.LogWarning(
+        "Player with ID {PlayerId} was not found",
+        id);
+
+    return null;
+}
+```
+
+Logging was added for:
+
+- Starting a Player lookup.
+- Player not found.
+- Successful Player retrieval.
+
+Architectural decision:
+
+The Service layer returns Player or null.
+
+It does not return HTTP 404 or depend on ASP.NET Core response types.
+
+The API layer is responsible for translating the application result into an HTTP response.
+
+### 20.8. API Endpoint Implementation
+
+The following endpoint was introduced in Program.cs:
+
+```csharp
+app.MapGet("/api/players/{id:int}", async (
+    int id,
+    IPlayerService playerService,
+    CancellationToken cancellationToken) =>
+{
+    var player = await playerService.GetPlayerByIdAsync(
+        id,
+        cancellationToken);
+
+    if (player is null)
+    {
+        return Results.NotFound();
+    }
+
+    return Results.Ok(player);
+});
+```
+
+The existing endpoint was preserved:
+
+```csharp
+GET /api/players
+```
+
+New endpoint:
+
+```http
+GET /api/players/{id:int}
+```
+
+The route parameter is bound to an integer.
+
+The :int route constraint restricts route matching to values that can be parsed as integers.
+
+It does not check whether a Player exists in the database.
+
+### 20.9. Route Constraint and Model Binding
+
+The following routes were compared:
+
+```csharp
+"/api/players/{id}"
+"/api/players/{id:int}"
+```
+
+With the :int constraint:
+
+- `/api/players/1` matches.
+- `/api/players/999999` matches.
+- `/api/players/abc` does not match this endpoint.
+
+Without the :int constraint, the route can match the string `abc`, but ASP.NET Core cannot bind that value to a non-nullable int parameter.
+
+For the Minimal API endpoint discussed:
+
+- Route constraint mismatch normally results in HTTP 404.
+- Failed binding of a non-nullable integer parameter normally results in HTTP 400.
+
+The user initially selected HTTP 404 as the database response for invalid string input, then reviewed the distinction between routing, model binding, and database execution.
+
+Important conclusion:
+
+Invalid route input should not be confused with a database lookup that returns no resource.
+
+### 20.10. Verified Build and Runtime Results
+
+The user confirmed:
+
+    dotnet build
+
+Result:
+
+    OK / Build succeeded
+
+The application was launched and tested using:
+
+    http://localhost:5248
+
+Actual HTTP results:
+
+| Request                 | Actual status | Result |
+| ----------------------- | ------------: | ------ |
+| GET /api/players        |           200 | Pass   |
+| GET /api/players/1      |           200 | Pass   |
+| GET /api/players/999999 |           404 | Pass   |
+| GET /api/players/abc    |           404 | Pass   |
+
+Actual collection response:
+
+```json
+[
+  {
+    "id": 1,
+    "name": "Messi",
+    "position": "Forward"
+  }
+]
+```
+
+Actual single-resource response:
+
+```json
+{
+  "id": 1,
+  "name": "Messi",
+  "position": "Forward"
+}
+```
+
+The database returned one Player during this test.
+
+Verified conclusions:
+
+1. The existing collection endpoint continued working.
+2. The new single-resource endpoint returned the expected Player.
+3. A non-existent Player ID returned HTTP 404.
+4. An invalid string route parameter did not reach the Player lookup endpoint.
+5. The new endpoint was successfully compiled and executed.
+6. The existing API behavior was preserved.
+
+### 20.11. Current API Request Flow
+
+```text
+HTTP GET /api/players/1
+          |
+          v
+ASP.NET Core Minimal API
+          |
+          v
+IPlayerService.GetPlayerByIdAsync()
+          |
+          v
+PlayerService
+          |
+          v
+IPlayerRepository.GetByIdAsync()
+          |
+          v
+PlayerRepository
+          |
+          v
+FootballDbContext
+          |
+          v
+SQLite
+```
+
+Response mapping:
+
+```text
+Player found
+    -> HTTP 200 OK
+
+Player not found
+    -> HTTP 404 Not Found
+```
+
+### 20.12. Architecture Principles Reinforced
+
+Day 11 reinforced the following responsibilities:
+
+**Domain**
+
+- Contains Player entity.
+- Does not depend on HTTP or database implementation.
+
+**Application**
+
+- Defines repository and service contracts.
+- Implements application-level lookup behavior.
+- Returns Player or null.
+
+**Infrastructure**
+
+- Implements EF Core data access.
+- Uses AsNoTracking() for read-only queries.
+
+**API**
+
+- Defines resource-oriented HTTP routes.
+- Binds route parameters.
+- Converts application results into HTTP responses.
+
+### 20.13. Key Learning Outcomes
+
+1. REST endpoints should model resources rather than actions.
+2. Collection and single-resource endpoints have different semantics.
+3. GET is used to retrieve resources.
+4. PUT and PATCH represent different update semantics.
+5. Route parameters identify individual resources.
+6. Route constraints control route matching.
+7. Route constraints are different from business validation.
+8. Model binding occurs before endpoint logic executes.
+9. Repository should not depend on HTTP status codes.
+10. Service should not depend on ASP.NET Core HTTP response types.
+11. Nullable return types can represent missing resources.
+12. API layer maps missing resources to HTTP 404.
+13. HTTP 200 with an empty collection is different from HTTP 404.
+14. CancellationToken should continue propagating across layers.
+15. Integration testing should verify both new and existing endpoints.
+
+### 20.14. Remaining Verification and Technical Debt
+
+The following items remain unresolved or unverified:
+
+**Day 11 cleanup:**
+
+- Extract shared sample data in InMemoryPlayerRepository.
+- Remove unnecessary async modifier from its synchronous lookup implementation.
+- Remove unused `using System.Security` from IPlayerService.cs.
+- Consider readonly fields for PlayerService dependencies.
+- Review consistency of structured logging placeholder names.
+- Review final git diff and git status.
+- Confirm Git commit and push status.
+
+**Previously identified technical debt:**
+
+- Logging Scope and Correlation ID output verification.
+- MSBuild root-cause investigation.
+- NU1903 dependency vulnerability remediation:
+  - Microsoft.OpenApi 2.0.0
+  - SQLitePCLRaw.lib.e_sqlite3 2.1.11
+- Cancellation-aware exception handling.
+- Review current .csproj configuration and build workaround.
+- Confirm no temporary experimental endpoints remain.
+
+No database schema changes or EF Core migrations were required for Day 11.
+
+Git commit and push status have not been confirmed.
 
 ---
+
+## 21. Next Session: Day 12
+
+Status: NOT STARTED
+
+The next topic should be selected after reviewing the 90-day roadmap and current project state.
+
+Suggested preparation:
+
+1. Read this PROJECT_CONTEXT.md.
+2. Inspect the current source code before proposing changes.
+3. Verify the latest Git status.
+4. Review unresolved technical debt.
+5. Keep the next lesson within approximately 45 minutes.
+6. Focus on one primary concept and one hands-on exercise.
+
+Do not assume Day 11 cleanup items have already been implemented.
+
+When continuing, preserve the existing working endpoints:
+
+- GET /api/players
+- GET /api/players/{id:int}
+
+Verify actual source code before making further architectural changes.
