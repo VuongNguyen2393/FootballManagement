@@ -3124,3 +3124,34 @@ When continuing, preserve the existing working endpoints:
 - GET /api/players/{id:int}
 
 Verify actual source code before making further architectural changes.
+
+### Day 12 – POST /api/players – Create Player
+
+**Status:** Completed
+
+**Implemented:**
+
+- Added `CreatePlayerRequest` DTO in API layer, containing `Name` and `Position`, without exposing the database-generated `Id`.
+- Added `AddAsync()` to `IPlayerRepository` and `PlayerRepository`.
+- Repository persists the entity using `SaveChangesAsync(cancellationToken)` and returns the created Player.
+- Added `CreatePlayerAsync()` to `IPlayerService` and implemented it in `PlayerService`.
+- Application Service is responsible for creating the Domain Entity.
+- Added `POST /api/players` endpoint.
+- Added basic input validation for required `Name` and `Position`.
+- Returns `201 Created`, the created Player in the response body, and a `Location` header pointing to `/api/players/{id}`.
+
+**Verified:**
+
+- `dotnet build` succeeded.
+- POST `/api/players` returned `201 Created`.
+- Response contained the generated ID, Name, and Position.
+- GET `/api/players/2` returned `200 OK` with the same persisted Player.
+
+**Key architectural decisions:**
+
+- API DTO belongs to the API layer; Application does not depend on API contracts.
+- Application Service creates the Domain Entity.
+- Repository handles persistence.
+- Repository `AddAsync()` must call `SaveChangesAsync()` to persist changes to the database.
+
+**Next:** Continue with Day 13 according to the backend learning roadmap.

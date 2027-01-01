@@ -22,4 +22,11 @@ public class PlayerRepository : IPlayerRepository
   {
     return await _context.Players.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
   }
+
+  public async Task<Player> AddAsync(Player player, CancellationToken cancellationToken = default)
+  {
+    await _context.Players.AddAsync(player, cancellationToken);
+    await _context.SaveChangesAsync(cancellationToken);
+    return player;
+  }
 }

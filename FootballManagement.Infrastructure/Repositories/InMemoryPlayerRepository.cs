@@ -18,12 +18,20 @@ public class InMemoryPlayerRepository : IPlayerRepository
     return Task.FromResult(targetPlayer);
   }
 
+  public Task<Player> AddAsync(Player player, CancellationToken cancellationToken = default)
+  {
+    cancellationToken.ThrowIfCancellationRequested();
+    var players = CreatePlayers();
+    players.Add(player);
+    return Task.FromResult(player);
+  }
+
   private static List<Player> CreatePlayers()
   {
     return new List<Player>
     {
         new Player { Id = 1, Name = "Messi", Position = "Forward" },
-        new Player { Id = 2, Name = "Vuong", Position = "Middlefield" },
+        new Player { Id = 2, Name = "Vuong", Position = "Midfielder" },
         new Player { Id = 3, Name = "Ronaldo", Position = "Forward" }
     };
   }

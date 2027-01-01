@@ -33,4 +33,16 @@ public class PlayerService : IPlayerService
     _logger.LogInformation("Successfully retrieved player with ID {PlayerId}", id);
     return player;
   }
+  public async Task<Player> CreatePlayerAsync(string name, string position, CancellationToken cancellationToken = default)
+  {
+    var player = new Player
+    {
+      Name = name,
+      Position = position
+    };
+    _logger.LogInformation("Creating player with name {PlayerName} and position {PlayerPosition}", name, position);
+    var createdPlayer = await _repository.AddAsync(player, cancellationToken);
+    _logger.LogInformation("Successfully created player with ID {PlayerId}", createdPlayer.Id);
+    return createdPlayer;
+  }
 }

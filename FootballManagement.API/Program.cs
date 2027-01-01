@@ -3,6 +3,9 @@ using FootballManagement.Application.Services;
 using FootballManagement.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using FootballManagement.Infrastructure.Persistence;
+using FootballManagement.API.Contracts.Players;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -66,6 +69,19 @@ app.MapGet("api/players/{id:int}", async (int id, IPlayerService playerService, 
         return Results.NotFound();
     }
     return Results.Ok(player);
+});
+
+app.MapPost("api/players", async ([FromBody] CreatePlayerRequest request, [FromServices] IPlayerService service, CancellationToken cancellationToken = default) =>
+{
+    if (String.IsNullOrWhiteSpace(request.Name) || String.IsNullOrWhiteSpace(request.Position))
+    {
+        return Results.BadRequest(new
+        {
+            Message = "Name and Position are required"
+        });
+    }
+    var player = await service.CreatePlayerAsync(request.Name, request.Position, cancellationToken);
+    return Results.Created($"/api/players/{player.Id}", player);
 });
 
 app.Run();
